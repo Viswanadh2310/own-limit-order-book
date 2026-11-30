@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(own_limit_order_book LANGUAGES CXX)
 
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -38,6 +39,7 @@ enable_testing()
 
 add_executable(unit_tests
   tests/test_sanity.cpp
+  tests/test_order_book.cpp
 )
 target_link_libraries(unit_tests PRIVATE orderbook GTest::gtest_main)
 target_compile_options(unit_tests PRIVATE -Wall -Wextra -Wpedantic)

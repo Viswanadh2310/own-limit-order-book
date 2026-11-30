@@ -1,16 +1,48 @@
 #pragma once
 
+#include <deque>
+#include <functional>   // std::greater, std::less
+#include <map>
+#include <optional>
+#include <vector>
+
 #include "orderbook/types.hpp"
 
 namespace ob {
 
-// Day 2: implement the OrderBook class here.
-// class OrderBook {
-// public:
-//     std::vector<Trade> addOrder(const Order&);
-//     std::optional<Price> bestBid() const;
-//     std::optional<Price> bestAsk() const;
-//     std::optional<Price> spread() const;
-// };
+// One order already sitting in the book, waiting to be matched.
+// Note what is NOT here: side, price and type. Side and price are implied by
+// which map this lives in and which key it sits under, and only Limit orders
+// ever rest. Storing them twice means two things that can disagree.
+struct RestingOrder {
+    OrderId  id;
+    Quantity quantity;   // remaining quantity, not the original
+};
+
+// Everything resting at a single price, in arrival order (time priority).
+struct Level {
+    // std::deque: push_back() to join the back of the queue, pop_front() to
+    // fill the order at the head. Both O(1) — a vector would pay O(n) per fill.
+    std::deque<RestingOrder> queue;
+    Quantity totalQuantity = 0;   // sum of queue quantities; FOK will need it later
+};
+
+class OrderBook {
+public:
+    // Matches `order` against the book, returns the trades it caused,
+    // and rests whatever is left over.
+    std::vector<Trade> addOrder(const Order& order);
+
+    std::optional<Price> bestBid() const;
+    std::optional<Price> bestAsk() const;
+    std::optional<Price> spread() const;
+
+private:
+    // std::map keeps its keys sorted, so begin() is always the front of the book.
+    // Bids: std::greater means the HIGHEST price sorts first — the best bid.
+    std::map<Price, Level, std::greater<Price>> bids_;
+    // Asks: std::less (ascending) means the LOWEST price sorts first — the best ask.
+    std::map<Price, Level, std::less<Price>> asks_;
+};
 
 }  // namespace ob
