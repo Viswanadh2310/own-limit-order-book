@@ -23,3 +23,108 @@ TEST(OrderBook, RestingOrdersSetBestPrices) {
     EXPECT_EQ(*book.bestAsk(), 10200);
     EXPECT_EQ(*book.spread(), 100);
 }
+TEST(OrderBook, ExactFillLeavesBookEmpty) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].buyId, 2u);
+    EXPECT_EQ(trades[0].sellId, 1u);
+    EXPECT_EQ(trades[0].price, 10100);
+    EXPECT_EQ(trades[0].quantity, 50u);
+
+    // Both orders fully filled, so nothing is left resting on either side.
+    EXPECT_FALSE(book.bestBid().has_value());
+    EXPECT_FALSE(book.bestAsk().has_value());
+}
+
+TEST(OrderBook, TradeHappensAtRestingPrice) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+    // Buyer is willing to pay 10200, but the resting seller asked 10100.
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10200, 50});
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].price, 10100);   // NOT 10200
+}
+
+TEST(OrderBook, IncomingOrderPartiallyFilledThenRests) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 30});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 30u);
+
+    // 20 of the buy could not be filled, so it rests at its own price.
+    EXPECT_FALSE(book.bestAsk().has_value());
+    ASSERT_TRUE(book.bestBid().has_value());
+    EXPECT_EQ(*book.bestBid(), 10100);
+}
+
+TEST(OrderBook, RestingOrderPartiallyFilledAndStays) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 20u);
+
+    // The seller still has 30 left, so the ask is still there.
+    ASSERT_TRUE(book.bestAsk().has_value());
+    EXPECT_EQ(*book.bestAsk(), 10100);
+    EXPECT_FALSE(book.bestBid().has_value());
+}
+
+TEST(OrderBook, SweepAcrossTwoPriceLevels) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
+    book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10200, 20});
+
+    // Buyer will pay up to 10200 and wants 30: takes all of the 10100 level,
+    // then 10 from the 10200 level.
+    auto trades = book.addOrder(ob::Order{3, ob::Side::Buy, ob::OrderType::Limit, 10200, 30});
+
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].price, 10100);   // best level first
+    EXPECT_EQ(trades[0].quantity, 20u);
+    EXPECT_EQ(trades[1].price, 10200);   // then the next level, at ITS price
+    EXPECT_EQ(trades[1].quantity, 10u);
+
+    // 10 left resting at 10200 on the ask side.
+    ASSERT_TRUE(book.bestAsk().has_value());
+    EXPECT_EQ(*book.bestAsk(), 10200);
+    EXPECT_FALSE(book.bestBid().has_value());
+}
+
+TEST(OrderBook, TimePriorityWithinALevel) {
+    ob::OrderBook book;
+
+    // Two sellers at the same price: 1 arrived first, so 1 trades first.
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
+    book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
+
+    auto trades = book.addOrder(ob::Order{3, ob::Side::Buy, ob::OrderType::Limit, 10100, 30});
+
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].sellId, 1u);     // first in, first filled
+    EXPECT_EQ(trades[1].sellId, 2u);
+    EXPECT_EQ(trades[1].quantity, 10u);
+}
+
+TEST(OrderBook, NoCrossMeansNoTrade) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10200, 50});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+
+    EXPECT_TRUE(trades.empty());
+    EXPECT_EQ(*book.bestBid(), 10100);
+    EXPECT_EQ(*book.bestAsk(), 10200);
+}
