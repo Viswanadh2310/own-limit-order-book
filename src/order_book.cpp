@@ -1,3 +1,5 @@
+#include <algorithm>
+
 #include "orderbook/order_book.hpp"
 
 namespace ob {
@@ -15,7 +17,7 @@ bool crosses(Side incomingSide, Price incoming, Price resting) {
     }
 }
 
-}   
+}  // namespace
 
 std::vector<Trade> OrderBook::addOrder(const Order& order) {
     std::vector<Trade> trades;
@@ -28,7 +30,6 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
         while (remaining > 0 && !asks_.empty()) {
             auto it = asks_.begin();
 
-            // Check whether prices cross
             if (!crosses(order.side, order.price, it->first)) break;
 
             Level& level = it->second;
@@ -38,13 +39,10 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
             while (remaining > 0 && !level.queue.empty()) {
                 RestingOrder& front = level.queue.front();
 
-                // (1) Calculate quantity to trade
                 Quantity qty = std::min(remaining, front.quantity);
 
-                // (2) Record the trade
                 trades.push_back({order.id, front.id, tradePrice, qty});
 
-                // (3) Update quantities
                 remaining -= qty;
                 front.quantity -= qty;
                 level.totalQuantity -= qty;
@@ -53,14 +51,40 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
                     level.queue.pop_front();
             }
 
-            // Remove empty price level
             if (level.queue.empty())
                 asks_.erase(it);
         }
 
     } else {
-        // Sell: same shape, against bids_.
-        // We'll implement this separately.
+
+        // Sell: match against bids (highest price first).
+        while (remaining > 0 && !bids_.empty()) {
+            auto it = bids_.begin();
+
+            if (!crosses(order.side, order.price, it->first)) break;
+
+            Level& level = it->second;
+            const Price tradePrice = it->first;
+
+            while (remaining > 0 && !level.queue.empty()) {
+                RestingOrder& front = level.queue.front();
+
+                Quantity qty = std::min(remaining, front.quantity);
+
+                // Incoming order is the SELLER here, so the ids swap.
+                trades.push_back({front.id, order.id, tradePrice, qty});
+
+                remaining -= qty;
+                front.quantity -= qty;
+                level.totalQuantity -= qty;
+
+                if (front.quantity == 0)
+                    level.queue.pop_front();
+            }
+
+            if (level.queue.empty())
+                bids_.erase(it);
+        }
     }
 
     // Whatever didn't trade rests in the book.
@@ -101,5 +125,4 @@ std::optional<Price> OrderBook::spread() const {
     return *ask - *bid;
 }
 
-}
-
+}  // namespace ob

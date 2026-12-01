@@ -128,3 +128,60 @@ TEST(OrderBook, NoCrossMeansNoTrade) {
     EXPECT_EQ(*book.bestBid(), 10100);
     EXPECT_EQ(*book.bestAsk(), 10200);
 }
+TEST(OrderBook, IncomingSellMatchesRestingBid) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].buyId, 1u);      // resting order is the buyer
+    EXPECT_EQ(trades[0].sellId, 2u);     // incoming order is the seller
+    EXPECT_EQ(trades[0].price, 10100);
+    EXPECT_EQ(trades[0].quantity, 50u);
+
+    EXPECT_FALSE(book.bestBid().has_value());
+    EXPECT_FALSE(book.bestAsk().has_value());
+}
+
+TEST(OrderBook, SellerGetsTheBetterRestingPrice) {
+    ob::OrderBook book;
+
+    // Buyer is bidding 10200. Seller would accept 10100 — and gets 10200,
+    // because the resting order's price is the trade price.
+    book.addOrder(ob::Order{1, ob::Side::Buy,  ob::OrderType::Limit, 10200, 50});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].price, 10200);   // NOT 10100
+}
+
+TEST(OrderBook, SellSweepsDownThroughBidLevels) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10200, 20});
+    book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
+
+    // Seller wants 10100 or better for 30: takes the 10200 level first.
+    auto trades = book.addOrder(ob::Order{3, ob::Side::Sell, ob::OrderType::Limit, 10100, 30});
+
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].price, 10200);   // best bid first
+    EXPECT_EQ(trades[0].quantity, 20u);
+    EXPECT_EQ(trades[1].price, 10100);
+    EXPECT_EQ(trades[1].quantity, 10u);
+
+    ASSERT_TRUE(book.bestBid().has_value());
+    EXPECT_EQ(*book.bestBid(), 10100);   // 10 left resting there
+}
+
+TEST(OrderBook, SellDoesNotCrossWhenBidTooLow) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10200, 50});
+
+    EXPECT_TRUE(trades.empty());
+    EXPECT_EQ(*book.bestBid(), 10100);
+    EXPECT_EQ(*book.bestAsk(), 10200);
+}
