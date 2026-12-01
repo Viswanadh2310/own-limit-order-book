@@ -555,3 +555,65 @@ TEST(OrderBook, MidPriceNeedsBothSides) {
     ASSERT_TRUE(book.midPrice().has_value());
     EXPECT_EQ(*book.midPrice(), 10200);
 }
+TEST(OrderBook, ZeroQuantityThrows) {
+    ob::OrderBook book;
+
+    EXPECT_THROW(
+        book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 0}),
+        std::invalid_argument);
+}
+
+TEST(OrderBook, NonPositivePriceThrowsForLimitOrders) {
+    ob::OrderBook book;
+
+    EXPECT_THROW(
+        book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 0, 50}),
+        std::invalid_argument);
+    EXPECT_THROW(
+        book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, -5, 50}),
+        std::invalid_argument);
+}
+
+TEST(OrderBook, MarketOrdersAreExemptFromThePriceCheck) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
+
+    // Price 0 is fine here: a Market order ignores it.
+    EXPECT_NO_THROW(
+        book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Market, 0, 20}));
+}
+
+TEST(OrderBook, DuplicateIdThrows) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+
+    EXPECT_THROW(
+        book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10200, 50}),
+        std::invalid_argument);
+}
+
+TEST(OrderBook, IdIsReusableOnceTheOrderHasLeftTheBook) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+    book.cancelOrder(1);
+
+    // The id is free again: the check is about orders resting now, not history.
+    EXPECT_NO_THROW(
+        book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50}));
+}
+
+TEST(OrderBook, AThrownOrderLeavesTheBookUnchanged) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+
+    EXPECT_THROW(
+        book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 0}),
+        std::invalid_argument);
+
+    EXPECT_EQ(book.orderCount(), 1u);
+    EXPECT_EQ(*book.bestAsk(), 10100);
+}

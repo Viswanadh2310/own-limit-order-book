@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <stdexcept>
 
 #include "orderbook/order_book.hpp"
 
@@ -52,6 +53,20 @@ Quantity availableQuantity(const BookSide& side, Side incomingSide,
 }  // namespace
 
 std::vector<Trade> OrderBook::addOrder(const Order& order) {
+
+    // 1. Quantity must be positive.
+    if (order.quantity <= 0)
+        throw std::invalid_argument("addOrder: quantity must be positive");
+
+    // 2. Price must be positive unless it is a Market order.
+    if (!ignoresPrice(order.type) && order.price <= 0)
+        throw std::invalid_argument("addOrder: price must be positive");
+
+    // 3. Order ID must not already exist.
+    if (contains(order.id))
+        throw std::invalid_argument("addOrder: duplicate order id");
+
+    
      // FOK: check before touching anything. If the whole order cannot be
     // filled right now, it is killed — no trades, book unchanged.
     if (order.type == OrderType::FOK) {
