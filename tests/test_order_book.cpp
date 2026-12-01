@@ -185,3 +185,85 @@ TEST(OrderBook, SellDoesNotCrossWhenBidTooLow) {
     EXPECT_EQ(*book.bestBid(), 10100);
     EXPECT_EQ(*book.bestAsk(), 10200);
 }
+TEST(OrderBook, CancelUnknownIdReturnsFalse) {
+    ob::OrderBook book;
+    EXPECT_FALSE(book.cancelOrder(999));
+}
+
+TEST(OrderBook, CancelRemovesRestingOrder) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+    ASSERT_TRUE(book.bestBid().has_value());
+
+    EXPECT_TRUE(book.cancelOrder(1));
+
+    // Last order at that price, so the level goes too.
+    EXPECT_FALSE(book.bestBid().has_value());
+}
+
+TEST(OrderBook, CancellingTwiceReturnsFalseTheSecondTime) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+
+    EXPECT_TRUE(book.cancelOrder(1));
+    EXPECT_FALSE(book.cancelOrder(1));
+}
+
+TEST(OrderBook, CancellingAFilledOrderReturnsFalse) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{2, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    // Order 1 was fully filled, so it is no longer in the book.
+
+    EXPECT_FALSE(book.cancelOrder(1));
+}
+
+TEST(OrderBook, CancelFromMiddleKeepsFifoOrderOfTheRest) {
+    ob::OrderBook book;
+
+    // Three sellers at the same price, in this arrival order.
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 10});
+    book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10100, 10});
+    book.addOrder(ob::Order{3, ob::Side::Sell, ob::OrderType::Limit, 10100, 10});
+
+    ASSERT_TRUE(book.cancelOrder(2));   // remove the middle one
+
+    // A buyer takes all 20 that remain: should meet 1 first, then 3.
+    auto trades = book.addOrder(ob::Order{4, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
+
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].sellId, 1u);
+    EXPECT_EQ(trades[1].sellId, 3u);
+}
+
+TEST(OrderBook, CancelOnlyRemovesTheNamedOrderAtThatPrice) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 10});
+    book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 10});
+
+    ASSERT_TRUE(book.cancelOrder(1));
+
+    // Order 2 is still there, so the level survives.
+    ASSERT_TRUE(book.bestBid().has_value());
+    EXPECT_EQ(*book.bestBid(), 10100);
+
+    auto trades = book.addOrder(ob::Order{3, ob::Side::Sell, ob::OrderType::Limit, 10100, 10});
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].buyId, 2u);
+}
+
+TEST(OrderBook, CancelledQuantityIsNotAvailableToMatch) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+    ASSERT_TRUE(book.cancelOrder(1));
+
+    // Nothing left to trade with, so the buy just rests.
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+    EXPECT_TRUE(trades.empty());
+    EXPECT_EQ(*book.bestBid(), 10100);
+}

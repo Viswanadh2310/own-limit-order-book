@@ -47,8 +47,10 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
                 front.quantity -= qty;
                 level.totalQuantity -= qty;
 
-                if (front.quantity == 0)
+                if (front.quantity == 0){
+                    index_.erase(front.id);  
                     level.queue.pop_front();
+                }
             }
 
             if (level.queue.empty())
@@ -78,8 +80,10 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
                 front.quantity -= qty;
                 level.totalQuantity -= qty;
 
-                if (front.quantity == 0)
+                if (front.quantity == 0){
+                    index_.erase(front.id); 
                     level.queue.pop_front();
+                }
             }
 
             if (level.queue.empty())
@@ -91,18 +95,60 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
     if (remaining > 0) {
         if (order.side == Side::Buy) {
             Level& level = bids_[order.price];
-            level.queue.push_back({order.id, remaining});
+            auto pos = level.queue.insert(level.queue.end(), {order.id, remaining});
+            index_[order.id] = {order.side, order.price, pos};
             level.totalQuantity += remaining;
         } else {
             Level& level = asks_[order.price];
-            level.queue.push_back({order.id, remaining});
+             auto pos = level.queue.insert(level.queue.end(), {order.id, remaining});
+             index_[order.id] = {order.side, order.price, pos};
             level.totalQuantity += remaining;
         }
     }
 
     return trades;
 }
+bool OrderBook::cancelOrder(OrderId id) {
+    auto indexIt = index_.find(id);
+    if (indexIt == index_.end()) return false;  // unknown order
 
+    const OrderLocation& loc = indexIt->second;
+
+    // Pick the map this order lives in, then find its price level.
+    if (loc.side == Side::Buy) {
+        auto levelIt = bids_.find(loc.price);
+        Level& level = levelIt->second;
+
+        // 1. Subtract the order's remaining quantity
+        level.totalQuantity -= loc.position->quantity;
+
+        // 2. Remove the order using its stored iterator
+        level.queue.erase(loc.position);
+
+        // 3. Remove the price level if its queue is empty
+        if (level.queue.empty())
+            bids_.erase(levelIt);
+
+    } else {
+        auto levelIt = asks_.find(loc.price);
+        Level& level = levelIt->second;
+
+        // 1. Subtract the order's remaining quantity
+        level.totalQuantity -= loc.position->quantity;
+
+        // 2. Remove the order using its stored iterator
+        level.queue.erase(loc.position);
+
+        // 3. Remove the price level if its queue is empty
+        if (level.queue.empty())
+            asks_.erase(levelIt);
+    }
+
+    // Remove the order from the index
+    index_.erase(indexIt);
+
+    return true;
+}
 std::optional<Price> OrderBook::bestBid() const {
     if (bids_.empty()) return std::nullopt;
     // begin() is the highest bid, thanks to std::greater. ->first is the key (the price).

@@ -1,6 +1,6 @@
 #pragma once
-
-#include <deque>
+#include <unordered_map>
+#include <list>
 #include <functional>   // std::greater, std::less
 #include <map>
 #include <optional>
@@ -23,8 +23,13 @@ struct RestingOrder {
 struct Level {
     // std::deque: push_back() to join the back of the queue, pop_front() to
     // fill the order at the head. Both O(1) — a vector would pay O(n) per fill.
-    std::deque<RestingOrder> queue;
+    std::list<RestingOrder> queue;
     Quantity totalQuantity = 0;   // sum of queue quantities; FOK will need it later
+};
+struct OrderLocation {
+    Side side;
+    Price price;
+    std::list<RestingOrder>::iterator position;
 };
 
 class OrderBook {
@@ -36,6 +41,10 @@ public:
     std::optional<Price> bestBid() const;
     std::optional<Price> bestAsk() const;
     std::optional<Price> spread() const;
+        // Removes a resting order from the book.
+    // Returns false if the id is unknown — never rested, already filled,
+    // or already cancelled.
+    bool cancelOrder(OrderId id);
 
 private:
     // std::map keeps its keys sorted, so begin() is always the front of the book.
@@ -43,6 +52,7 @@ private:
     std::map<Price, Level, std::greater<Price>> bids_;
     // Asks: std::less (ascending) means the LOWEST price sorts first — the best ask.
     std::map<Price, Level, std::less<Price>> asks_;
+    std::unordered_map<OrderId, OrderLocation> index_;
 };
 
 }  // namespace ob
