@@ -346,3 +346,73 @@ TEST(OrderBook, ModifyMovesTheOrderToTheNewPriceLevel) {
     ASSERT_TRUE(book.bestBid().has_value());
     EXPECT_EQ(*book.bestBid(), 10000);   // old level gone, new one created
 }
+TEST(OrderBook, MarketOrderOnEmptyBookDoesNothing) {
+    ob::OrderBook book;
+
+    auto trades = book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Market, 0, 50});
+
+    EXPECT_TRUE(trades.empty());
+    EXPECT_FALSE(book.bestBid().has_value());   // never rests
+    EXPECT_FALSE(book.bestAsk().has_value());
+}
+
+TEST(OrderBook, MarketOrderIgnoresPriceAndSweeps) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
+    book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 99999, 20});
+
+    // Price 0 would never cross a limit order, but Market ignores it entirely.
+    auto trades = book.addOrder(ob::Order{3, ob::Side::Buy, ob::OrderType::Market, 0, 40});
+
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].price, 10100);
+    EXPECT_EQ(trades[1].price, 99999);   // took the terrible price too
+    EXPECT_FALSE(book.bestAsk().has_value());
+}
+
+TEST(OrderBook, MarketOrderRemainderIsDiscarded) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Market, 0, 50});
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 20u);
+    EXPECT_FALSE(book.bestBid().has_value());   // the other 30 vanish
+}
+
+TEST(OrderBook, IocFillsWhatItCanThenDiscardsTheRest) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::IOC, 10100, 50});
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 20u);
+    EXPECT_FALSE(book.bestBid().has_value());   // remainder does not rest
+}
+
+TEST(OrderBook, IocRespectsItsLimitPrice) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10200, 50});
+
+    // Unlike Market, IOC will not pay above its limit.
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::IOC, 10100, 50});
+
+    EXPECT_TRUE(trades.empty());
+    EXPECT_FALSE(book.bestBid().has_value());
+    EXPECT_EQ(*book.bestAsk(), 10200);   // untouched
+}
+
+TEST(OrderBook, IocSellWorksTheSameWay) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::IOC, 10100, 50});
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 20u);
+    EXPECT_FALSE(book.bestAsk().has_value());
+}

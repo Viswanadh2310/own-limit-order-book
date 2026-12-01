@@ -16,6 +16,16 @@ bool crosses(Side incomingSide, Price incoming, Price resting) {
         return incoming <= resting;
     }
 }
+// A Market order ignores its price and takes whatever the book offers.
+bool ignoresPrice(OrderType type) {
+    return type == OrderType::Market;
+}
+
+// Only a Limit order parks its unfilled remainder in the book.
+// Market and IOC discard theirs; FOK is handled separately later.
+bool restsRemainder(OrderType type) {
+    return type == OrderType::Limit;
+}
 
 }  // namespace
 
@@ -30,7 +40,7 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
         while (remaining > 0 && !asks_.empty()) {
             auto it = asks_.begin();
 
-            if (!crosses(order.side, order.price, it->first)) break;
+            if (!ignoresPrice(order.type) &&!crosses(order.side, order.price, it->first)) break;
 
             Level& level = it->second;
             const Price tradePrice = it->first;
@@ -63,7 +73,7 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
         while (remaining > 0 && !bids_.empty()) {
             auto it = bids_.begin();
 
-            if (!crosses(order.side, order.price, it->first)) break;
+            if (!ignoresPrice(order.type) &&!crosses(order.side, order.price, it->first)) break;
 
             Level& level = it->second;
             const Price tradePrice = it->first;
@@ -92,7 +102,7 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
     }
 
     // Whatever didn't trade rests in the book.
-    if (remaining > 0) {
+    if (remaining > 0 && restsRemainder(order.type)) {
         if (order.side == Side::Buy) {
             Level& level = bids_[order.price];
             auto pos = level.queue.insert(level.queue.end(), {order.id, remaining});
