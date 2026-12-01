@@ -267,3 +267,82 @@ TEST(OrderBook, CancelledQuantityIsNotAvailableToMatch) {
     EXPECT_TRUE(trades.empty());
     EXPECT_EQ(*book.bestBid(), 10100);
 }
+TEST(OrderBook, ModifyUnknownIdDoesNothing) {
+    ob::OrderBook book;
+
+    auto trades = book.modifyOrder(999, 10100, 50);
+    EXPECT_TRUE(trades.empty());
+    EXPECT_FALSE(book.bestBid().has_value());
+}
+
+TEST(OrderBook, ModifyToZeroQuantityCancels) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+    auto trades = book.modifyOrder(1, 10100, 0);
+
+    EXPECT_TRUE(trades.empty());
+    EXPECT_FALSE(book.bestBid().has_value());   // gone entirely
+    EXPECT_FALSE(book.cancelOrder(1));          // and not in the index
+}
+
+TEST(OrderBook, ModifyQuantityKeepsThePrice) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+    auto trades = book.modifyOrder(1, 10100, 20);
+
+    EXPECT_TRUE(trades.empty());
+    ASSERT_TRUE(book.bestBid().has_value());
+    EXPECT_EQ(*book.bestBid(), 10100);
+
+    // Only 20 available now, so a seller of 50 trades 20 and rests 30.
+    auto t = book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+    ASSERT_EQ(t.size(), 1u);
+    EXPECT_EQ(t[0].quantity, 20u);
+}
+
+TEST(OrderBook, ModifyLosesTimePriority) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 10});
+    book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10100, 10});
+
+    // Order 1 modifies at the SAME price: it goes to the back, behind 2.
+    book.modifyOrder(1, 10100, 10);
+
+    auto trades = book.addOrder(ob::Order{3, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
+
+    ASSERT_EQ(trades.size(), 2u);
+    EXPECT_EQ(trades[0].sellId, 2u);   // 2 is now first
+    EXPECT_EQ(trades[1].sellId, 1u);
+}
+
+TEST(OrderBook, ModifyToACrossingPriceTradesImmediately) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10200, 50});
+    book.addOrder(ob::Order{2, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    // No cross yet: bid 10100, ask 10200.
+
+    // The buyer raises to 10200, which now crosses the resting ask.
+    auto trades = book.modifyOrder(2, 10200, 50);
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].buyId, 2u);
+    EXPECT_EQ(trades[0].sellId, 1u);
+    EXPECT_EQ(trades[0].price, 10200);
+
+    EXPECT_FALSE(book.bestBid().has_value());
+    EXPECT_FALSE(book.bestAsk().has_value());
+}
+
+TEST(OrderBook, ModifyMovesTheOrderToTheNewPriceLevel) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+    book.modifyOrder(1, 10000, 50);
+
+    ASSERT_TRUE(book.bestBid().has_value());
+    EXPECT_EQ(*book.bestBid(), 10000);   // old level gone, new one created
+}

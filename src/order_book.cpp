@@ -149,6 +149,34 @@ bool OrderBook::cancelOrder(OrderId id) {
 
     return true;
 }
+std::vector<Trade> OrderBook::modifyOrder(OrderId id, Price newPrice, Quantity newQuantity) {
+    auto indexIt = index_.find(id);
+    if (indexIt == index_.end()) return {};   // unknown order: nothing to modify
+
+    // Read what we need BEFORE cancelling — cancelOrder erases this entry,
+    // which would leave `indexIt` dangling.
+    const Side side = indexIt->second.side;
+
+       // Cancel the existing order
+   cancelOrder(id);
+
+   // If new quantity is zero, modification is just cancellation
+   if (newQuantity == 0)
+       return {};
+
+   // Construct the modified order
+   Order newOrder{
+       id,
+       side,
+       OrderType::Limit,
+       newPrice,
+       newQuantity
+   };
+
+   // Re-add the modified order and return any trades generated
+   return addOrder(newOrder);
+
+}
 std::optional<Price> OrderBook::bestBid() const {
     if (bids_.empty()) return std::nullopt;
     // begin() is the highest bid, thanks to std::greater. ->first is the key (the price).

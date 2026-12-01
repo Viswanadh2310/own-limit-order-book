@@ -45,6 +45,12 @@ public:
     // Returns false if the id is unknown — never rested, already filled,
     // or already cancelled.
     bool cancelOrder(OrderId id);
+        // Changes a resting order's price and/or quantity.
+    // Implemented as cancel-then-re-add, so the order goes to the BACK of the
+    // queue at its new price: modifying costs you your time priority.
+    // A newQuantity of 0 just cancels. An unknown id does nothing.
+    // The re-added order can cross and trade immediately, hence the trades.
+    std::vector<Trade> modifyOrder(OrderId id, Price newPrice, Quantity newQuantity);
 
 private:
     // std::map keeps its keys sorted, so begin() is always the front of the book.
