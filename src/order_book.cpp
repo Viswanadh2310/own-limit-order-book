@@ -26,10 +26,42 @@ bool ignoresPrice(OrderType type) {
 bool restsRemainder(OrderType type) {
     return type == OrderType::Limit;
 }
+// How much quantity is available to an incoming order at its limit price?
+// Read-only: it inspects the book without changing anything, which is what
+// lets FOK decide before it commits. Templated on the map type because bids_
+// and asks_ have different comparators and are therefore different types.
+template <typename BookSide>
+Quantity availableQuantity(const BookSide& side, Side incomingSide,
+                           Price limit, Quantity needed) {
+    Quantity available = 0;
+
+    for (const auto& [price, level] : side) {
+        if (!crosses(incomingSide, limit, price)) break;   // no further level can cross
+
+        
+        available += level.totalQuantity;
+
+        if (available >= needed)
+            return available;
+
+    }
+
+    return available;
+}
 
 }  // namespace
 
 std::vector<Trade> OrderBook::addOrder(const Order& order) {
+     // FOK: check before touching anything. If the whole order cannot be
+    // filled right now, it is killed — no trades, book unchanged.
+    if (order.type == OrderType::FOK) {
+        const Quantity available = (order.side == Side::Buy)
+            ? availableQuantity(asks_, order.side, order.price, order.quantity)
+            : availableQuantity(bids_, order.side, order.price, order.quantity);
+
+        if (available < order.quantity) 
+                return {};   // killed
+    }
     std::vector<Trade> trades;
     Quantity remaining = order.quantity;
 

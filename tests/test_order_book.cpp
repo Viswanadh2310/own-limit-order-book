@@ -416,3 +416,90 @@ TEST(OrderBook, IocSellWorksTheSameWay) {
     EXPECT_EQ(trades[0].quantity, 20u);
     EXPECT_FALSE(book.bestAsk().has_value());
 }
+TEST(OrderBook, FokKilledWhenNotEnoughQuantity) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
+
+    // Wants 50, only 20 available: killed entirely.
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::FOK, 10100, 50});
+
+    EXPECT_TRUE(trades.empty());
+    EXPECT_FALSE(book.bestBid().has_value());        // never rests
+    ASSERT_TRUE(book.bestAsk().has_value());
+    EXPECT_EQ(*book.bestAsk(), 10100);               // seller untouched
+
+    // The resting order still has all 20 — nothing was partially taken.
+    auto t = book.addOrder(ob::Order{3, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
+    ASSERT_EQ(t.size(), 1u);
+    EXPECT_EQ(t[0].quantity, 20u);
+}
+
+TEST(OrderBook, FokFillsWhenExactlyEnough) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::FOK, 10100, 50});
+
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_EQ(trades[0].quantity, 50u);
+    EXPECT_FALSE(book.bestAsk().has_value());
+    EXPECT_FALSE(book.bestBid().has_value());
+}
+
+TEST(OrderBook, FokFillsAcrossSeveralLevels) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
+    book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10200, 20});
+    book.addOrder(ob::Order{3, ob::Side::Sell, ob::OrderType::Limit, 10300, 20});
+
+    // Needs 50 within a limit of 10200: only 40 is available there. Killed.
+    auto killed = book.addOrder(ob::Order{4, ob::Side::Buy, ob::OrderType::FOK, 10200, 50});
+    EXPECT_TRUE(killed.empty());
+
+    // Raise the limit to 10300 and 60 is available: fills across all three.
+    auto trades = book.addOrder(ob::Order{5, ob::Side::Buy, ob::OrderType::FOK, 10300, 50});
+    ASSERT_EQ(trades.size(), 3u);
+    EXPECT_EQ(trades[0].price, 10100);
+    EXPECT_EQ(trades[1].price, 10200);
+    EXPECT_EQ(trades[2].price, 10300);
+    EXPECT_EQ(trades[2].quantity, 10u);   // only 10 of the last level taken
+
+    EXPECT_EQ(*book.bestAsk(), 10300);    // 10 left there
+}
+
+TEST(OrderBook, FokRespectsItsLimitPrice) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10200, 50});
+
+    // Plenty of quantity exists, but not at a price this buyer will pay.
+    auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::FOK, 10100, 50});
+
+    EXPECT_TRUE(trades.empty());
+    EXPECT_EQ(*book.bestAsk(), 10200);
+    EXPECT_FALSE(book.bestBid().has_value());
+}
+
+TEST(OrderBook, FokOnEmptyBookIsKilled) {
+    ob::OrderBook book;
+
+    auto trades = book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::FOK, 10100, 50});
+    EXPECT_TRUE(trades.empty());
+    EXPECT_FALSE(book.bestBid().has_value());
+}
+
+TEST(OrderBook, FokSellWorksTheSameWay) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
+
+    auto killed = book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::FOK, 10100, 50});
+    EXPECT_TRUE(killed.empty());
+    EXPECT_EQ(*book.bestBid(), 10100);
+
+    auto trades = book.addOrder(ob::Order{3, ob::Side::Sell, ob::OrderType::FOK, 10100, 20});
+    ASSERT_EQ(trades.size(), 1u);
+    EXPECT_FALSE(book.bestBid().has_value());
+}
