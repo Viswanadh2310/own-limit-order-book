@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
-
+#include <random>
+#include <vector>
 #include "orderbook/order_book.hpp"
 
 TEST(OrderBook, EmptyBookHasNoPrices) {
@@ -616,4 +617,67 @@ TEST(OrderBook, AThrownOrderLeavesTheBookUnchanged) {
 
     EXPECT_EQ(book.orderCount(), 1u);
     EXPECT_EQ(*book.bestAsk(), 10100);
+}
+TEST(OrderBook, RandomOperationsNeverCrossTheBook) {
+    ob::OrderBook book;
+
+    std::mt19937 rng(12345);   // fixed seed: a failure is reproducible
+    std::uniform_int_distribution<int> priceDist(9900, 10300);
+    std::uniform_int_distribution<int> qtyDist(1, 100);
+    std::uniform_int_distribution<int> actionDist(0, 99);
+    std::uniform_int_distribution<int> typeDist(0, 9);
+
+    std::vector<ob::OrderId> live;   // ids we believe are resting
+    ob::OrderId nextId = 1;
+
+    for (int i = 0; i < 20000; ++i) {
+        const int action = actionDist(rng);
+
+        if (action < 70 || live.empty()) {
+            // Add an order. Mostly Limit, occasionally one of the others.
+            const int t = typeDist(rng);
+            ob::OrderType type =
+                t < 7 ? ob::OrderType::Limit :
+                t < 8 ? ob::OrderType::Market :
+                t < 9 ? ob::OrderType::IOC : ob::OrderType::FOK;
+
+            ob::Order o{
+                nextId++,
+                (rng() % 2) ? ob::Side::Buy : ob::Side::Sell,
+                type,
+                priceDist(rng),
+                static_cast<ob::Quantity>(qtyDist(rng))
+            };
+
+            book.addOrder(o);
+            if (book.contains(o.id)) live.push_back(o.id);
+
+        } else if (action < 85) {
+            // Cancel a random id we think is live.
+            const std::size_t k = rng() % live.size();
+            book.cancelOrder(live[k]);
+            live.erase(live.begin() + static_cast<long>(k));
+
+        } else {
+            // Modify a random id we think is live.
+            const std::size_t k = rng() % live.size();
+            const ob::OrderId id = live[k];
+            live.erase(live.begin() + static_cast<long>(k));
+
+            book.modifyOrder(id, priceDist(rng), static_cast<ob::Quantity>(qtyDist(rng)));
+            if (book.contains(id)) live.push_back(id);
+        }
+
+        // THE INVARIANT: if both sides exist, the book must not be crossed.
+        // A bid at or above the ask means two orders that should have matched
+        // are both sitting in the book — the engine failed to match them.
+        auto bid = book.bestBid();
+        auto ask = book.bestAsk();
+        if (bid && ask) {
+            ASSERT_LT(*bid, *ask) << "crossed book at iteration " << i;
+        }
+    }
+
+    // Sanity: the index and the book agree about how many orders exist.
+     EXPECT_LE(book.orderCount(), live.size());
 }
