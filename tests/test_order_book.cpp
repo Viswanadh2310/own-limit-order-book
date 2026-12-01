@@ -503,3 +503,55 @@ TEST(OrderBook, FokSellWorksTheSameWay) {
     ASSERT_EQ(trades.size(), 1u);
     EXPECT_FALSE(book.bestBid().has_value());
 }
+TEST(OrderBook, ContainsAndOrderCountTrackTheBook) {
+    ob::OrderBook book;
+
+    EXPECT_EQ(book.orderCount(), 0u);
+    EXPECT_FALSE(book.contains(1));
+
+    book.addOrder(ob::Order{1, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10200, 50});
+
+    EXPECT_EQ(book.orderCount(), 2u);
+    EXPECT_TRUE(book.contains(1));
+    EXPECT_TRUE(book.contains(2));
+
+    book.cancelOrder(1);
+    EXPECT_EQ(book.orderCount(), 1u);
+    EXPECT_FALSE(book.contains(1));
+}
+
+TEST(OrderBook, FilledOrdersLeaveTheIndex) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{2, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+
+    // Both fully filled, so neither rests.
+    EXPECT_EQ(book.orderCount(), 0u);
+    EXPECT_FALSE(book.contains(1));
+    EXPECT_FALSE(book.contains(2));
+}
+
+TEST(OrderBook, MarketAndIocOrdersNeverEnterTheIndex) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
+    book.addOrder(ob::Order{2, ob::Side::Buy,  ob::OrderType::IOC,   10100, 50});
+
+    EXPECT_FALSE(book.contains(2));
+    EXPECT_EQ(book.orderCount(), 0u);   // seller filled, IOC remainder discarded
+}
+
+TEST(OrderBook, MidPriceNeedsBothSides) {
+    ob::OrderBook book;
+
+    EXPECT_FALSE(book.midPrice().has_value());
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+    EXPECT_FALSE(book.midPrice().has_value());   // one side only
+
+    book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10300, 50});
+    ASSERT_TRUE(book.midPrice().has_value());
+    EXPECT_EQ(*book.midPrice(), 10200);
+}

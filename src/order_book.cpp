@@ -240,5 +240,23 @@ std::optional<Price> OrderBook::spread() const {
 
     return *ask - *bid;
 }
+bool OrderBook::contains(OrderId id) const {
+    return index_.count(id) > 0;
+}
+
+std::size_t OrderBook::orderCount() const {
+    return index_.size();
+}
+
+std::optional<Price> OrderBook::midPrice() const {
+    auto bid = bestBid();
+    auto ask = bestAsk();
+
+    if (!bid || !ask) {
+        return std::nullopt;
+    }
+
+    return (*bid + *ask) / 2;
+}
 
 }  // namespace ob
