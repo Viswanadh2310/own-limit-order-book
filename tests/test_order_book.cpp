@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <stdexcept>
 #include <random>
 #include <vector>
 #include "orderbook/order_book.hpp"
@@ -680,4 +681,16 @@ TEST(OrderBook, RandomOperationsNeverCrossTheBook) {
 
     // Sanity: the index and the book agree about how many orders exist.
      EXPECT_LE(book.orderCount(), live.size());
+}
+TEST(OrderBook, ModifyToAnInvalidPriceLeavesTheOrderIntact) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+
+    // An invalid modify must be rejected without destroying the order.
+    EXPECT_THROW(book.modifyOrder(1, 0, 50), std::invalid_argument);
+
+    EXPECT_TRUE(book.contains(1));
+    ASSERT_TRUE(book.bestBid().has_value());
+    EXPECT_EQ(*book.bestBid(), 10100);
 }

@@ -227,7 +227,8 @@ std::vector<Trade> OrderBook::modifyOrder(OrderId id, Price newPrice, Quantity n
     // Read what we need BEFORE cancelling — cancelOrder erases this entry,
     // which would leave `indexIt` dangling.
     const Side side = indexIt->second.side;
-
+    if (newPrice <= 0)
+    throw std::invalid_argument("modifyOrder: price must be positive");
        // Cancel the existing order
    cancelOrder(id);
 
