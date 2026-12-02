@@ -82,6 +82,13 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
 
     // The book we match AGAINST is the opposite side of the incoming order.
     if (order.side == Side::Buy) {
+         // If this order will cross at all, it may produce several trades.
+        // Reserving once avoids the vector growing 1, 2, 4, 8 during a sweep.
+        if (!asks_.empty() &&
+            (ignoresPrice(order.type) ||
+             crosses(order.side, order.price, asks_.begin()->first))) {
+            trades.reserve(8);
+        }
 
         // Walk the asks from best (lowest) outward, trading while we can.
         while (remaining > 0 && !asks_.empty()) {
@@ -115,6 +122,13 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
         }
 
     } else {
+
+         if (!bids_.empty() &&
+            (ignoresPrice(order.type) ||
+             crosses(order.side, order.price, bids_.begin()->first))) {
+            trades.reserve(8);
+        }
+
 
         // Sell: match against bids (highest price first).
         while (remaining > 0 && !bids_.empty()) {

@@ -101,3 +101,38 @@ price level. Those are the target of the next experiment.
 - Max varied widely across the five runs (97, 98, 98, 126, 770 us). The 770 us
   outlier is more likely an OS interrupt or a core migration than the code.
   Treat max as indicative, not reproducible.
+## Finding 2: reserving the trades vector (2 Dec 2026)
+
+**Change.** Before each matching loop, if the incoming order crosses the best
+opposite price (or ignores price, for Market orders), `trades.reserve(8)`.
+Orders that cannot cross are untouched, so the no-trade case pays nothing.
+
+**Hypothesis (before measuring).** A sweeping order pushes several trades into
+a vector that starts empty, so it reallocates at 1, 2, 4, 8. Reserving once
+should help orders that produce several trades, do nothing for orders that
+produce none, and be roughly neutral for orders producing exactly one (one
+guaranteed allocation replaces one conditional allocation). Expected to show
+up in the sweeping workload and not in add-only.
+
+**Method.** Median of 5 runs, discarding the first run after a build.
+
+| Measure | Before | After | Change |
+|---|---|---|---|
+| sweeping P99 | 0.90 us | 0.65 us | ~1.4x lower |
+| sweeping P99.9 | 19.00 us | 19.60 us | noise |
+| sweeping throughput | 4,827,199/sec | 5,027,937/sec | ~4%, within noise |
+| add-only, all measures | — | — | unchanged |
+
+**Results.** Only sweeping P99 moved. That is the predicted place: aggressive
+orders are 10% of this workload, so they occupy the top of the distribution —
+P99 sits inside that band and P50 does not.
+
+The ~4% throughput difference is NOT a result. Runs ranged 3.58M-5.28M/sec,
+and one run halved for reasons unrelated to the change (P50 doubled in the
+same run, which this change cannot cause). Below the 10% noise threshold.
+
+**Cost not measured.** Every crossing order now pays one guaranteed allocation,
+including those producing a single trade. This workload is dominated by
+multi-fill orders so it nets positive; a workload of mostly single-fill orders
+might not. The reserve size of 8 is tuned to this synthetic workload, where
+each aggressor sweeps about five resting orders.  
