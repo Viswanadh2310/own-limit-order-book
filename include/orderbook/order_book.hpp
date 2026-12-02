@@ -32,6 +32,13 @@ struct OrderLocation {
     Price price;
     std::list<RestingOrder>::iterator position;
 };
+// One price level as seen from outside: a price and the total quantity
+// resting there. Individual orders are not exposed — a market data feed
+// publishes aggregate depth, not the identity of each resting order.
+struct DepthLevel {
+    Price    price;
+    Quantity quantity;
+};
 
 class OrderBook {
 public:
@@ -63,6 +70,10 @@ public:
         // Pre-size the order index for an expected number of resting orders.
     // Optional: it only avoids rehashing, it changes no behaviour.
     void reserve(std::size_t expectedOrders);
+    // The best `depth` price levels on each side, best first.
+    // Returns fewer entries if the book is shallower than `depth`.
+    std::vector<DepthLevel> bids(std::size_t depth) const;
+    std::vector<DepthLevel> asks(std::size_t depth) const;
 
 private:
     // std::map keeps its keys sorted, so begin() is always the front of the book.

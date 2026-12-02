@@ -291,4 +291,27 @@ std::optional<Price> OrderBook::midPrice() const {
 void OrderBook::reserve(std::size_t expectedOrders) {
     index_.reserve(expectedOrders);
 }
+std::vector<DepthLevel> OrderBook::bids(std::size_t depth) const {
+    std::vector<DepthLevel> out;
+    out.reserve(std::min(depth, bids_.size()));
+
+    for (const auto& [price, level] : bids_) {
+        if (out.size() >= depth) break;
+        out.push_back({price, level.totalQuantity});
+    }
+
+    return out;
+}
+
+std::vector<DepthLevel> OrderBook::asks(std::size_t depth) const {
+    std::vector<DepthLevel> out;
+    out.reserve(std::min(depth, asks_.size()));
+
+    for (const auto& [price, level] : asks_) {
+        if (out.size() >= depth) break;
+        out.push_back({price, level.totalQuantity});
+    }
+
+    return out;
+}
 }  // namespace ob

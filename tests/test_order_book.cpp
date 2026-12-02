@@ -694,3 +694,64 @@ TEST(OrderBook, ModifyToAnInvalidPriceLeavesTheOrderIntact) {
     ASSERT_TRUE(book.bestBid().has_value());
     EXPECT_EQ(*book.bestBid(), 10100);
 }
+TEST(OrderBook, DepthOnAnEmptyBookIsEmpty) {
+    ob::OrderBook book;
+
+    EXPECT_TRUE(book.bids(5).empty());
+    EXPECT_TRUE(book.asks(5).empty());
+}
+
+TEST(OrderBook, DepthReportsLevelsBestFirst) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10000, 10});
+    book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10200, 20});
+    book.addOrder(ob::Order{3, ob::Side::Buy, ob::OrderType::Limit, 10100, 30});
+
+    const auto d = book.bids(5);
+    ASSERT_EQ(d.size(), 3u);
+
+    // Highest bid first.
+    EXPECT_EQ(d[0].price, 10200);
+    EXPECT_EQ(d[1].price, 10100);
+    EXPECT_EQ(d[2].price, 10000);
+}
+
+TEST(OrderBook, DepthAggregatesQuantityAtEachLevel) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 10});
+    book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10100, 25});
+    book.addOrder(ob::Order{3, ob::Side::Sell, ob::OrderType::Limit, 10200, 40});
+
+    const auto d = book.asks(5);
+    ASSERT_EQ(d.size(), 2u);        // two price levels, three orders
+
+    EXPECT_EQ(d[0].price, 10100);
+    EXPECT_EQ(d[0].quantity, 35u);  // 10 + 25 aggregated
+    EXPECT_EQ(d[1].price, 10200);
+    EXPECT_EQ(d[1].quantity, 40u);
+}
+
+TEST(OrderBook, DepthRespectsTheRequestedLimit) {
+    ob::OrderBook book;
+
+    for (int i = 0; i < 10; ++i)
+        book.addOrder(ob::Order{static_cast<ob::OrderId>(i + 1), ob::Side::Buy,
+                                ob::OrderType::Limit, 10000 + i, 5});
+
+    EXPECT_EQ(book.bids(3).size(), 3u);
+    EXPECT_EQ(book.bids(100).size(), 10u);   // fewer levels than asked for
+    EXPECT_TRUE(book.bids(0).empty());
+}
+
+TEST(OrderBook, DepthFollowsPartialFills) {
+    ob::OrderBook book;
+
+    book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{2, ob::Side::Buy,  ob::OrderType::Limit, 10100, 20});
+
+    const auto d = book.asks(5);
+    ASSERT_EQ(d.size(), 1u);
+    EXPECT_EQ(d[0].quantity, 30u);   // 50 - 20 traded
+}
