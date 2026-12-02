@@ -22,8 +22,11 @@ struct RestingOrder {
 
 // Everything resting at a single price, in arrival order (time priority).
 struct Level {
-    // std::deque: push_back() to join the back of the queue, pop_front() to
-    // fill the order at the head. Both O(1) — a vector would pay O(n) per fill.
+    // std::list: push_back() to join the queue, pop_front() to fill the head,
+    // and erase(it) in O(1) from anywhere. List iterators stay valid as other
+    // orders are added or removed, which is what lets the order index store a
+    // position and cancel without searching the queue. A deque would be more
+    // cache-friendly but invalidates iterators on push/pop at either end.
     std::list<RestingOrder> queue;
     Quantity totalQuantity = 0;   // sum of queue quantities; FOK will need it later
 };

@@ -277,7 +277,14 @@ bool OrderBook::contains(OrderId id) const {
 std::size_t OrderBook::orderCount() const {
     return index_.size();
 }
-
+// Midpoint between the best bid and best ask, in ticks.
+//
+// Integer division truncates: a bid of 10100 and an ask of 10101 gives 10100,
+// not 10100.5. This is deliberate — the whole book is integer ticks to avoid
+// floating point entirely, and returning a Price keeps this consistent with
+// bestBid(), bestAsk() and spread(). Callers needing the exact midpoint of an
+// odd spread should compute it themselves from bestBid() and bestAsk().
+std::optional<Price> OrderBook::midPrice() const {
 std::optional<Price> OrderBook::midPrice() const {
     auto bid = bestBid();
     auto ask = bestAsk();
