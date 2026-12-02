@@ -142,3 +142,13 @@ TEST(MatchingEngine, ModifyToACrossingPriceTrades) {
     EXPECT_EQ(r.status, ob::Status::Filled);
     EXPECT_EQ(r.filledQuantity, 50u);
 }
+TEST(MatchingEngine, ModifyToZeroQuantityCancelsTheOrder) {
+    ob::MatchingEngine engine;
+
+    const auto a = engine.submit({"AAPL", ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+
+    const auto r = engine.modify(a.id, 10100, 0);
+
+    EXPECT_EQ(r.status, ob::Status::Cancelled);   // what does it actually say?
+    EXPECT_FALSE(engine.cancel(a.id));            // and is it really gone?
+}

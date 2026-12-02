@@ -77,7 +77,6 @@ bool MatchingEngine::cancel(OrderId id) {
 
     return cancelled;
 }
-
 ExecutionReport MatchingEngine::modify(OrderId id, Price newPrice, Quantity newQuantity) {
     auto it = symbolOf_.find(id);
     if (it == symbolOf_.end())
@@ -93,17 +92,21 @@ ExecutionReport MatchingEngine::modify(OrderId id, Price newPrice, Quantity newQ
         return ExecutionReport{id, Status::Rejected, 0, newQuantity, {}, e.what()};
     }
 
+    // Calculate the total filled quantity.
     Quantity filled = 0;
     for (const auto& t : trades)
         filled += t.quantity;
 
-    // Determine whether the modified order is still live.
+    // Check whether the modified order is still in the book.
     const bool isLive = book.contains(id);
 
-    // Determine status using newQuantity.
+    // Determine the order status.
     Status status;
 
-    if (filled == newQuantity) {
+    if (newQuantity == 0) {
+        status = Status::Cancelled;
+    }
+    else if (filled == newQuantity) {
         status = Status::Filled;
     }
     else if (isLive) {
@@ -116,7 +119,7 @@ ExecutionReport MatchingEngine::modify(OrderId id, Price newPrice, Quantity newQ
         status = Status::Cancelled;
     }
 
-    // Keep symbolOf_ updated.
+    // Update symbolOf_.
     if (isLive) {
         symbolOf_[id] = symbol;
     }
@@ -124,12 +127,14 @@ ExecutionReport MatchingEngine::modify(OrderId id, Price newPrice, Quantity newQ
         symbolOf_.erase(id);
     }
 
+    // Notify trade callbacks.
     for (const auto& t : trades)
         for (const auto& cb : callbacks_)
             cb(t);
 
-    return ExecutionReport{id, status, filled,
-                           newQuantity - filled, trades, ""};
+    return ExecutionReport{
+        id, status, filled, newQuantity - filled, trades, ""
+    };
 }
 
 }  // namespace ob
