@@ -42,6 +42,12 @@ add_executable(unit_tests
   tests/test_order_book.cpp
    tests/test_differential.cpp
 )
+# ---------------------------------------------------------------------------
+# Benchmarks
+# ---------------------------------------------------------------------------
+add_executable(bench_orderbook bench/bench_orderbook.cpp)
+target_link_libraries(bench_orderbook PRIVATE orderbook)
+target_compile_options(bench_orderbook PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(unit_tests PRIVATE orderbook GTest::gtest_main)
 target_compile_options(unit_tests PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(unit_tests PRIVATE tests)

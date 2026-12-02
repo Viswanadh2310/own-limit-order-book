@@ -24,6 +24,16 @@ public:
 
 private:
     // Index of the best opposite-side order for `o`, or -1 if none.
+    // Price priority: for a Buy, the cheapest seller; for a Sell, the most
+    // generous buyer.
+    //
+    // Time priority falls out of the scan without an explicit tie-break: we
+    // walk forward from index 0 (the vector stays in arrival order) and only
+    // replace `best` on a STRICTLY better price, so an equal price leaves the
+    // earlier order in place. Using <= or >= here silently inverts time
+    // priority — verified by planting that bug and watching the differential
+    // test fail at seed 1, op 46.
+    
     int findBest(const ob::Order& o) const;
 
     std::vector<RefOrder> book_;
