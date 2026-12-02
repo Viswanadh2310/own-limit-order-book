@@ -285,7 +285,6 @@ std::size_t OrderBook::orderCount() const {
 // bestBid(), bestAsk() and spread(). Callers needing the exact midpoint of an
 // odd spread should compute it themselves from bestBid() and bestAsk().
 std::optional<Price> OrderBook::midPrice() const {
-std::optional<Price> OrderBook::midPrice() const {
     auto bid = bestBid();
     auto ask = bestAsk();
 

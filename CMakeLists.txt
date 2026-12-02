@@ -16,6 +16,7 @@ endif()
 # ---------------------------------------------------------------------------
 add_library(orderbook
   src/order_book.cpp
+  src/matching_engine.cpp
 )
 target_include_directories(orderbook PUBLIC include)
 target_compile_options(orderbook PRIVATE -Wall -Wextra -Wpedantic)
@@ -41,6 +42,7 @@ add_executable(unit_tests
   tests/test_sanity.cpp
   tests/test_order_book.cpp
    tests/test_differential.cpp
+   tests/test_matching_engine.cpp
 )
 # ---------------------------------------------------------------------------
 # Benchmarks
