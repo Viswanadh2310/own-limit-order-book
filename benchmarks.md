@@ -51,3 +51,53 @@
 - Synthetic, uniform workloads on one machine. These show relative changes,
   not absolute performance.
 - No cancel or modify workload yet.
+## Finding 1: reserving the id index (2 Dec 2026)
+
+**Change.** `OrderBook::reserve(n)` forwards to `index_.reserve(n)`, called
+once before the timed loop. Behaviour is unchanged; only the hash table's
+bucket array is sized up front instead of growing during the run.
+
+**Hypothesis (written before measuring).** The millisecond max came from
+`std::unordered_map` rehashing: when the table outgrows its buckets it
+allocates a larger array and re-inserts every entry, and the single order that
+triggers it pays the whole cost inside its own timing. Predicted: max drops a
+lot, P99.9 drops somewhat, P50 barely moves.
+
+**Method.** After: median of 5 runs. Before: a single run (see caveat below).
+
+| Measure (add-only) | Before | After | Change |
+|---|---|---|---|
+| P50 | 0.10 us | 0.10 us | unchanged |
+| P99 | 0.20 us | 0.20 us | unchanged |
+| P99.9 | 21.80 us | 20.00 us | within noise |
+| max | 5,443.60 us | 98.00 us | ~56x lower |
+| throughput | 4,371,002/sec | 6,404,656/sec | ~1.46x |
+
+| Measure (sweeping) | Before | After | Change |
+|---|---|---|---|
+| P99 | 1.30 us | 0.90 us | ~1.4x lower |
+| P99.9 | 21.40 us | 19.00 us | within noise |
+| max | 8,908.00 us | 267.20 us | ~33x lower |
+| throughput | 3,012,849/sec | 4,827,199/sec | ~1.60x |
+
+**Results.** The max confirmed the hypothesis. P50 and P99 were unchanged as
+predicted: the typical order never triggered a rehash.
+
+The throughput gain was NOT predicted and is the more interesting result.
+Removing rare stalls should not speed up the median path, yet throughput rose
+~1.46x across all five runs (5.97M-6.52M/sec, never overlapping the baseline).
+The likely explanation is that each rehash evicts the working set from cache,
+so every subsequent operation pays for it — a cost spread across all orders
+rather than concentrated in the one that triggered it. Not verified: doing so
+would need cache-miss counters, which this setup does not have.
+
+P99.9 did not move. That tail is now the remaining allocation inside the timed
+region: one `std::list` node per resting order and one `std::map` node per new
+price level. Those are the target of the next experiment.
+
+**Caveats.**
+- The "before" column is a single run, so the ratios have an untrustworthy
+  denominator. The after-numbers are a median of 5.
+- Max varied widely across the five runs (97, 98, 98, 126, 770 us). The 770 us
+  outlier is more likely an OS interrupt or a core migration than the code.
+  Treat max as indicative, not reproducible.

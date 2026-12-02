@@ -52,7 +52,7 @@ public:
     // A newQuantity of 0 just cancels. An unknown id does nothing.
     // The re-added order can cross and trade immediately, hence the trades.
     std::vector<Trade> modifyOrder(OrderId id, Price newPrice, Quantity newQuantity);
-        // Is this order currently resting in the book?
+    // Is this order currently resting in the book?
     bool contains(OrderId id) const;
 
     // How many orders are resting, across both sides.
@@ -60,6 +60,9 @@ public:
 
     // Midpoint between best bid and best ask; nullopt unless both exist.
     std::optional<Price> midPrice() const;
+        // Pre-size the order index for an expected number of resting orders.
+    // Optional: it only avoids rehashing, it changes no behaviour.
+    void reserve(std::size_t expectedOrders);
 
 private:
     // std::map keeps its keys sorted, so begin() is always the front of the book.

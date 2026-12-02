@@ -273,5 +273,7 @@ std::optional<Price> OrderBook::midPrice() const {
 
     return (*bid + *ask) / 2;
 }
-
+void OrderBook::reserve(std::size_t expectedOrders) {
+    index_.reserve(expectedOrders);
+}
 }  // namespace ob

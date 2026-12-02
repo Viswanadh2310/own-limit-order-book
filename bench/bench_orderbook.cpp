@@ -95,6 +95,7 @@ void buildSweep(std::vector<ob::Order>& orders, std::size_t n) {
 
 Stats runWorkload(const std::vector<ob::Order>& orders, std::size_t warmup) {
     ob::OrderBook book;
+    book.reserve(orders.size());  
     std::vector<long long> latencies;
     latencies.reserve(orders.size());
 
