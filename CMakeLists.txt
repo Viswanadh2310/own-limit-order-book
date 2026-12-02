@@ -40,9 +40,11 @@ enable_testing()
 add_executable(unit_tests
   tests/test_sanity.cpp
   tests/test_order_book.cpp
+   tests/test_differential.cpp
 )
 target_link_libraries(unit_tests PRIVATE orderbook GTest::gtest_main)
 target_compile_options(unit_tests PRIVATE -Wall -Wextra -Wpedantic)
+target_include_directories(unit_tests PRIVATE tests)
 
 include(GoogleTest)
 gtest_discover_tests(unit_tests)
