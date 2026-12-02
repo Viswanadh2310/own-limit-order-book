@@ -160,6 +160,13 @@ int main() {
 
             printBook(engine, symbol);
 
+        } else if (command == "STATS") {
+            const auto s = engine.stats();
+            std::cout << "STATS orders=" << s.ordersSubmitted
+                      << " trades=" << s.tradeCount
+                      << " symbols=" << s.symbolCount
+                      << " resting=" << s.restingOrders << '\n';
+
         } else {
             std::cout << "ERROR line " << lineNo
                       << ": unknown command " << command << '\n';

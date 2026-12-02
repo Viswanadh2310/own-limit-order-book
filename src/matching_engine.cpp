@@ -46,7 +46,7 @@ ExecutionReport MatchingEngine::submit(const OrderRequest& request) {
     if (isLive) {
         symbolOf_[id] = request.symbol;
     }
-
+    tradeCount_ += trades.size();
     for (const auto& t : trades)
         for (const auto& cb : callbacks_)
             cb(t);
@@ -128,6 +128,7 @@ ExecutionReport MatchingEngine::modify(OrderId id, Price newPrice, Quantity newQ
     }
 
     // Notify trade callbacks.
+    tradeCount_ += trades.size();
     for (const auto& t : trades)
         for (const auto& cb : callbacks_)
             cb(t);
@@ -136,5 +137,25 @@ ExecutionReport MatchingEngine::modify(OrderId id, Price newPrice, Quantity newQ
         id, status, filled, newQuantity - filled, trades, ""
     };
 }
+EngineStats MatchingEngine::stats() const {
+    EngineStats result;
 
+    // Total number of orders submitted so far.
+    result.ordersSubmitted = nextId_ - 1;
+
+    // Total number of trades executed.
+    result.tradeCount = tradeCount_;
+
+    // Number of symbols (order books).
+    result.symbolCount = books_.size();
+
+    // Count all currently resting orders across every book.
+    result.restingOrders = 0;
+
+    for (const auto& [symbol, book] : books_) {
+        result.restingOrders += book.orderCount();
+    }
+
+    return result;
+}
 }  // namespace ob

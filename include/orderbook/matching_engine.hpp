@@ -36,6 +36,12 @@ struct ExecutionReport {
     std::vector<Trade> trades;
     std::string        reason;   // only set when status is Rejected
 };
+struct EngineStats {
+    OrderId     ordersSubmitted;   // ids assigned so far
+    std::size_t tradeCount;
+    std::size_t symbolCount;
+    std::size_t restingOrders;     // across all books
+};
 
 class MatchingEngine {
 public:
@@ -47,12 +53,14 @@ public:
     void onTrade(std::function<void(const Trade&)> callback);
 
     const OrderBook* book(const std::string& symbol) const;
+    EngineStats stats() const;
 
 private:
     std::unordered_map<std::string, OrderBook> books_;
     std::unordered_map<OrderId, std::string>   symbolOf_;   // which book holds each live order
     std::vector<std::function<void(const Trade&)>> callbacks_;
     OrderId nextId_ = 1;
+    std::size_t tradeCount_ = 0;
 };
 
 }  // namespace ob
