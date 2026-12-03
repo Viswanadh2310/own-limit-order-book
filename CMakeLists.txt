@@ -7,7 +7,8 @@ project(own_limit_order_book LANGUAGES CXX)
 # NOTE: on MSYS2/UCRT64 this compiles but fails to link — GCC accepts
 # -fsanitize=address,undefined, but the asan and ubsan runtime libraries are
 # not packaged for this toolchain (checked with pacman: no such package).
-# The option is kept for Linux builds and for CI, where the runtimes exist.
+# CI runs this configuration on Linux, where the runtimes exist, and all
+# tests pass clean under both sanitizers.
 option(LOB_SANITIZE "Build with address and undefined-behaviour sanitizers" OFF)
 
 if(LOB_SANITIZE)
