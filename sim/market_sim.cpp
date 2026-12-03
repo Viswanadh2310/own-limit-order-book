@@ -37,11 +37,20 @@ int main() {
         {5,  80},
         {9, 120}
     };
+    std::ofstream tradeCsv("results/sim_trades.csv");
+    if (!tradeCsv) {
+        std::printf("Could not open results/sim_trades.csv\n");
+        return 1;
+    }
+    tradeCsv << "step,fair_value,buy_id,sell_id,price,quantity\n";
+
+    int    currentStep      = 0;
+    double currentFairValue = kInitialFairValue;
 
     // Fills against a maker's RESTING quotes. Fills of a quote on submission
     // are credited from the execution report instead, because the id is not
     // stored until submit() returns.
-    engine.onTrade([&makers](const ob::Trade& t) {
+        engine.onTrade([&makers, &tradeCsv, &currentStep, &currentFairValue](const ob::Trade& t) {
         for (auto& m : makers) {
             if (m.bidId != 0 && t.buyId == m.bidId)
                 m.inventory += static_cast<long long>(t.quantity);
@@ -49,6 +58,12 @@ int main() {
             if (m.askId != 0 && t.sellId == m.askId)
                 m.inventory -= static_cast<long long>(t.quantity);
         }
+        tradeCsv << currentStep << ','
+         << currentFairValue << ','
+         << t.buyId << ','
+         << t.sellId << ','
+         << t.price << ','
+         << t.quantity << '\n';
     });
 
     double fairValue = kInitialFairValue;
@@ -62,6 +77,8 @@ int main() {
 
     for (int step = 0; step < kSteps; ++step) {
         fairValue += fairValueNoise(rng);
+        currentStep      = step;
+        currentFairValue = fairValue;
 
         for (auto& m : makers) {
             if (m.bidId) { engine.cancel(m.bidId); m.bidId = 0; }
