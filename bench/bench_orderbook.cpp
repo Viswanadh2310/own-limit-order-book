@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <random>
 #include <vector>
+#include <fstream>
+#include <string>
 
 #include "orderbook/order_book.hpp"
 
@@ -41,6 +43,65 @@ void report(const char* name, const Stats& s) {
     std::printf("%-18s n=%8zu  mean %6.2f  p50 %6.2f  p90 %6.2f  p99 %7.2f  p99.9 %8.2f  max %9.2f us\n",
                 name, s.count, s.mean, s.p50, s.p90, s.p99, s.p999, s.max);
 }
+void writeSummary(const std::string& path,
+                  const std::vector<std::pair<std::string, Stats>>& rows) {
+    std::ofstream out(path);
+    if (!out) { std::printf("could not write %s\n", path.c_str()); return; }
+
+    out << "operation,count,mean_us,p50_us,p90_us,p99_us,p999_us,max_us\n";
+    for (const auto& [name, s] : rows)
+        out << name << ',' << s.count << ',' << s.mean << ',' << s.p50 << ','
+            << s.p90 << ',' << s.p99 << ',' << s.p999 << ',' << s.max << '\n';
+}
+// One row per operation type: the percentile table, as data rather than text.
+void writeHistogram(const std::string& path,
+                    const std::vector<std::pair<std::string, std::vector<long long>>>& data) {
+    std::ofstream out(path);
+    if (!out) {
+        std::printf("could not write %s\n", path.c_str());
+        return;
+    }
+
+    out << "operation,bucket_start_ns,bucket_end_ns,count\n";
+
+    for (const auto& [name, lat] : data) {
+        if (lat.empty()) continue;
+
+        // Find maximum latency in nanoseconds.
+        const long long maxNs = lat.back();
+
+        // Index into the sorted latency vector.
+        std::size_t i = 0;
+
+        // Start with a 100 ns bucket.
+        long long bucketStart = 0;
+        long long bucketEnd = 100;
+
+        // Double bucket boundaries each time.
+        while (bucketStart <= maxNs && i < lat.size()) {
+            std::size_t count = 0;
+
+            // Each latency is visited only once.
+            while (i < lat.size() && lat[i] < bucketEnd) {
+                ++count;
+                ++i;
+            }
+
+            // Write only non-empty buckets.
+            if (count > 0) {
+                out << name << ','
+                    << bucketStart << ','
+                    << bucketEnd << ','
+                    << count << '\n';
+            }
+
+            bucketStart = bucketEnd;
+            bucketEnd *= 2;
+        }
+    }
+}
+
+
 
 constexpr ob::Price kMid = 10000;
 
@@ -225,9 +286,22 @@ int main() {
     const auto end = Clock::now();
     const double seconds = std::chrono::duration<double>(end - start).count();
 
-    report("passive add", summarize(latPassive));
-    report("aggressive add", summarize(latAggressive));
-    report("cancel", summarize(latCancel));
+    const std::vector<std::pair<std::string, Stats>> summary{
+        {"passive_add",    summarize(latPassive)},
+        {"aggressive_add", summarize(latAggressive)},
+        {"cancel",         summarize(latCancel)}
+    };
+
+    report("passive add",    summary[0].second);
+    report("aggressive add", summary[1].second);
+    report("cancel",         summary[2].second);
+    writeSummary("results/bench_summary.csv", summary);
+
+    writeHistogram("results/latency_hist.csv", {
+        {"passive_add",    latPassive},
+        {"aggressive_add", latAggressive},
+        {"cancel",         latCancel}
+    });
     std::printf("\ntotal %zu ops in %.3f s  =  %.0f ops/sec\n",
                 kOperations, seconds, kOperations / seconds);
     std::printf("(sink = %zu, ignore)\n", static_cast<std::size_t>(sink));
