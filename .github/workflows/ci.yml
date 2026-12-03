@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure
+        run: cmake -S . -B build -G Ninja
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Run tests
+        run: ./build/unit_tests
+
+      - name: Check the CLI against the paper exercise
+        run: ./build/ob examples/orders.txt
+
+  sanitizers:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure with sanitizers
+        run: cmake -S . -B build-asan -G Ninja -DLOB_SANITIZE=ON
+
+      - name: Build
+        run: cmake --build build-asan
+
+      - name: Run tests under AddressSanitizer and UBSan
+        run: ./build-asan/unit_tests
