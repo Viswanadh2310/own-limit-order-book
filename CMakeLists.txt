@@ -72,6 +72,12 @@ target_compile_options(bench_orderbook PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(ob src/main.cpp)
 target_link_libraries(ob PRIVATE orderbook)
 target_compile_options(ob PRIVATE -Wall -Wextra -Wpedantic)
+# ---------------------------------------------------------------------------
+# Market simulation
+# ---------------------------------------------------------------------------
+add_executable(market_sim sim/market_sim.cpp)
+target_link_libraries(market_sim PRIVATE orderbook)
+target_compile_options(market_sim PRIVATE -Wall -Wextra -Wpedantic)
 # Sanitizer build:
 #   cmake -S . -B build-asan -G Ninja -DLOB_SANITIZE=ON
 #
