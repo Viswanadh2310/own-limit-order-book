@@ -1,8 +1,13 @@
 cmake_minimum_required(VERSION 3.24)
 project(own_limit_order_book LANGUAGES CXX)
-# Build with AddressSanitizer and UndefinedBehaviorSanitizer:
+# Sanitizer build:
 #   cmake -S . -B build-asan -G Ninja -DLOB_SANITIZE=ON
 # Slower, but catches memory errors and undefined behaviour that tests miss.
+#
+# NOTE: on MSYS2/UCRT64 this compiles but fails to link — GCC accepts
+# -fsanitize=address,undefined, but the asan and ubsan runtime libraries are
+# not packaged for this toolchain (checked with pacman: no such package).
+# The option is kept for Linux builds and for CI, where the runtimes exist.
 option(LOB_SANITIZE "Build with address and undefined-behaviour sanitizers" OFF)
 
 if(LOB_SANITIZE)
@@ -78,11 +83,3 @@ target_compile_options(ob PRIVATE -Wall -Wextra -Wpedantic)
 add_executable(market_sim sim/market_sim.cpp)
 target_link_libraries(market_sim PRIVATE orderbook)
 target_compile_options(market_sim PRIVATE -Wall -Wextra -Wpedantic)
-# Sanitizer build:
-#   cmake -S . -B build-asan -G Ninja -DLOB_SANITIZE=ON
-#
-# NOTE: on MSYS2/UCRT64 this compiles but fails to link — GCC accepts
-# -fsanitize=address,undefined, but the asan and ubsan runtime libraries are
-# not packaged for this toolchain (checked with pacman: no such package).
-# The option is kept for Linux builds and for CI, where the runtimes exist.
-option(LOB_SANITIZE "Build with address and undefined-behaviour sanitizers" OFF)

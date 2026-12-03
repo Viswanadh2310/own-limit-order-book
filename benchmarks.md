@@ -12,11 +12,19 @@
   so any latency at or below 0.1 us is at the limit of what can be measured.
 
 ## Method
-- 200,000 operations per workload, first 5,000 untimed as warm-up.
 - Each operation timed individually; percentiles from the sorted list.
-- Trade counts accumulated into a volatile sink so the optimiser cannot
-  delete the work.
-- Single run (not yet median-of-N — see Limitations).
+- Results accumulated into a volatile sink so the optimiser cannot delete
+  the work.
+- The harness changed on 3 Dec — see "Workload change" below.
+
+---
+
+# Old workload (2 Dec 2026) — replaced
+
+These sections describe the first benchmark harness: 200,000 operations per
+workload, first 5,000 untimed as warm-up, no cancels. Kept as a record of the
+two changes measured against it. The numbers cannot be compared with anything
+measured after 3 Dec.
 
 ## Workloads
 - **add-only**: 200,000 limit orders, bids 10000-10999 and asks 12000-12999,
@@ -24,10 +32,10 @@
   Measures the pure resting path: level lookup, queue append, index insert.
 - **sweeping**: 180,000 resting sells (1,000 units each, 1,000 price levels),
   then 20,000 market buys of 5,000 units each, so each aggressor sweeps about
-  five resting orders. Note both phases are timed together, so P50 reflects
-  the resting phase and the sweeps appear in the upper percentiles.
+  five resting orders. Both phases timed together, so P50 reflects the resting
+  phase and the sweeps appear in the upper percentiles.
 
-## Baseline (2 Dec 2026) — std::map levels, std::list queues, unordered_map index
+## Baseline — std::map levels, std::list queues, unordered_map index
 
 | Workload | P50 | P99 | P99.9 | max | throughput |
 |---|---|---|---|---|---|
@@ -45,13 +53,7 @@
 - Next experiment: reserve the id index before the timed loop and re-measure
   max and P99.9.
 
-## Limitations
-- Single run per workload; numbers vary between runs, so treat differences
-  under ~10% as noise until medians of several runs are recorded.
-- Synthetic, uniform workloads on one machine. These show relative changes,
-  not absolute performance.
-- No cancel or modify workload yet.
-## Finding 1: reserving the id index (2 Dec 2026)
+## Finding 1: reserving the id index
 
 **Change.** `OrderBook::reserve(n)` forwards to `index_.reserve(n)`, called
 once before the timed loop. Behaviour is unchanged; only the hash table's
@@ -91,9 +93,9 @@ so every subsequent operation pays for it — a cost spread across all orders
 rather than concentrated in the one that triggered it. Not verified: doing so
 would need cache-miss counters, which this setup does not have.
 
-P99.9 did not move. That tail is now the remaining allocation inside the timed
+P99.9 did not move. That tail is the remaining allocation inside the timed
 region: one `std::list` node per resting order and one `std::map` node per new
-price level. Those are the target of the next experiment.
+price level.
 
 **Caveats.**
 - The "before" column is a single run, so the ratios have an untrustworthy
@@ -101,7 +103,8 @@ price level. Those are the target of the next experiment.
 - Max varied widely across the five runs (97, 98, 98, 126, 770 us). The 770 us
   outlier is more likely an OS interrupt or a core migration than the code.
   Treat max as indicative, not reproducible.
-## Finding 2: reserving the trades vector (2 Dec 2026)
+
+## Finding 2: reserving the trades vector
 
 **Change.** Before each matching loop, if the incoming order crosses the best
 opposite price (or ignores price, for Market orders), `trades.reserve(8)`.
@@ -135,4 +138,78 @@ same run, which this change cannot cause). Below the 10% noise threshold.
 including those producing a single trade. This workload is dominated by
 multi-fill orders so it nets positive; a workload of mostly single-fill orders
 might not. The reserve size of 8 is tuned to this synthetic workload, where
-each aggressor sweeps about five resting orders.  
+each aggressor sweeps about five resting orders.
+
+---
+
+# Current workload (3 Dec 2026)
+
+## Workload change
+
+The benchmark was rewritten to the plan's specification: a 10,000-order warm-up
+book, then 1,000,000 operations at 60% passive adds, 10% aggressive adds and
+30% cancels, with each operation type timed separately. The earlier add-only
+and sweeping workloads no longer exist, so Findings 1 and 2 cannot be
+reproduced against these numbers.
+
+Results are written to `results/bench_summary.csv` (the percentile table) and
+`results/latency_hist.csv` (counts per doubling latency bucket, in nanoseconds).
+
+## Baseline — std::map levels, std::list queues, unordered_map index
+
+| Operation | n | mean | p50 | p90 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|
+| passive add | 600,635 | 0.18 | ≤0.10 | 0.30 | 0.60 | 1.80 | 757.50 |
+| aggressive add | 99,532 | 0.23 | ≤0.10 | 0.40 | 1.20 | 2.60 | 459.90 |
+| cancel | 299,833 | 0.51 | 0.50 | 0.80 | 1.40 | 4.70 | 384.70 |
+
+All figures in microseconds. Total: 1,000,000 operations in 0.359 s =
+2,783,286 ops/sec. Single run.
+
+**p50 for both add types is at the clock floor.** Windows `steady_clock` ticks
+about every 100 ns, so 0.10 means "at or below one tick", not "100 ns". Adds
+cannot be measured more precisely with this timer, and any future improvement
+to them would be invisible here.
+
+**Absolute numbers vary a lot between runs on this machine.** The same binary
+and the same seed measured 1.06M ops/sec at 22:00 on 2 Dec and 2.78M at 12:40
+on 3 Dec — a factor of 2.6, with no code change in between. Only ratios
+measured in the same session mean anything.
+
+### Cancels are the slowest operation, and the histogram says why
+
+Predicted before measuring: cancels would be the fastest, since a cancel is one
+hash lookup, one map find and an O(1) list erase, while a passive add does a map
+insert, a list insert and a hash insert. Measured the opposite — cancel p50 is
+0.50 us against ≤0.10 us for adds. The relative ordering held across both
+measurement sessions despite the 2.6x difference in absolute speed, so it is a
+property of the code rather than noise.
+
+The histogram shows the whole cancel distribution shifted right, not a few slow
+outliers dragging the average: cancels peak in the 400-800 ns bucket (160,175 of
+299,833) while passive adds peak at 100-200 ns (346,928 of 600,635). Every
+cancel pays the cost.
+
+That fits the locality hypothesis. A cancel reaches a randomly chosen order
+among 10,000+ separately allocated `std::list` nodes; a passive add appends to a
+list end that was likely touched recently. Random access across scattered heap
+nodes is the worst case for a linked list.
+
+It predicts that a contiguous node pool should help cancels substantially and
+adds not at all. Adds are already at the clock floor, so the pool experiment can
+only be measured on cancels — which is where the hypothesis says the gain is.
+
+**Unexplained:** passive adds show a bump at 12.8-51.2 us (379 operations)
+sitting above the neighbouring buckets, where a smooth tail would decay
+monotonically. Not investigated.
+
+---
+
+## Limitations
+- Single run per workload for the 3 Dec numbers. Run-to-run variation on this
+  CPU reached 2.6x across days, so only same-session before/after comparisons
+  are meaningful.
+- Synthetic, uniform workloads on one machine.
+- p50 for adds is at the timer's resolution and cannot be improved upon
+  without a cycle-counter timer.
+- No modify workload.

@@ -28,7 +28,7 @@ struct Level {
     // position and cancel without searching the queue. A deque would be more
     // cache-friendly but invalidates iterators on push/pop at either end.
     std::list<RestingOrder> queue;
-    Quantity totalQuantity = 0;   // sum of queue quantities; FOK will need it later
+    Quantity totalQuantity = 0;  // used by FOK's availability check and by bids()/asks()
 };
 struct OrderLocation {
     Side side;
