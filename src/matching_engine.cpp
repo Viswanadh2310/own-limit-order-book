@@ -15,6 +15,10 @@ ExecutionReport MatchingEngine::submit(const OrderRequest& request) {
     try {
         trades = book.addOrder(order);
     } catch (const std::invalid_argument& e) {
+        // books_[symbol] may have just created this book. If it is empty,
+        // the rejected order is the only reason it exists, so remove it.
+        if (book.orderCount() == 0)
+            books_.erase(request.symbol);
         return ExecutionReport{id, Status::Rejected, 0, request.quantity, {}, e.what()};
     }
 

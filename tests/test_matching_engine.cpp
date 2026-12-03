@@ -164,3 +164,15 @@ TEST(MatchingEngine, PassivelyFilledOrderIsForgotten) {
 
     EXPECT_FALSE(engine.cancel(a.id));
 }
+TEST(MatchingEngine, ARejectedOrderDoesNotCreateABook) {
+    ob::MatchingEngine engine;
+
+    engine.submit({"AAPL", ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+
+    // Invalid quantity: this order is rejected, so TYPO should never exist.
+    const auto r = engine.submit({"TYPO", ob::Side::Buy, ob::OrderType::Limit, 10100, 0});
+    ASSERT_EQ(r.status, ob::Status::Rejected);
+
+    EXPECT_EQ(engine.stats().symbolCount, 1u);
+    EXPECT_EQ(engine.book("TYPO"), nullptr);
+}
