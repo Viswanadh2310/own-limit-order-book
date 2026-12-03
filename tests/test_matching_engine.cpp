@@ -13,7 +13,7 @@ TEST(MatchingEngine, AssignsIdsInSequence) {
 
     EXPECT_EQ(a.id, 1u);
     EXPECT_EQ(b.id, 2u);
-    EXPECT_EQ(c.id, 3u);   // ids are global, not per symbol
+    EXPECT_EQ(c.id, 3u);  // ids are global, not per symbol
 }
 
 TEST(MatchingEngine, RestingOrderReportsResting) {
@@ -79,7 +79,7 @@ TEST(MatchingEngine, InvalidOrderIsRejectedWithAReason) {
 
     EXPECT_EQ(r.status, ob::Status::Rejected);
     EXPECT_FALSE(r.reason.empty());
-    EXPECT_EQ(r.id, 1u);   // a rejected order still consumed an id
+    EXPECT_EQ(r.id, 1u);  // a rejected order still consumed an id
 }
 
 TEST(MatchingEngine, SymbolsDoNotMatchAgainstEachOther) {
@@ -100,8 +100,8 @@ TEST(MatchingEngine, CancelFindsTheRightSymbolsBook) {
     const auto m = engine.submit({"MSFT", ob::Side::Buy, ob::OrderType::Limit, 20000, 50});
 
     EXPECT_TRUE(engine.cancel(m.id));
-    EXPECT_FALSE(engine.cancel(m.id));   // already gone
-    EXPECT_TRUE(engine.cancel(a.id));    // the other book is untouched
+    EXPECT_FALSE(engine.cancel(m.id));  // already gone
+    EXPECT_TRUE(engine.cancel(a.id));   // the other book is untouched
 }
 
 TEST(MatchingEngine, CancelOfAnUnknownIdReturnsFalse) {
@@ -117,7 +117,7 @@ TEST(MatchingEngine, TradeCallbackFiresForEveryTrade) {
 
     engine.submit({"AAPL", ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
     engine.submit({"AAPL", ob::Side::Sell, ob::OrderType::Limit, 10200, 20});
-    engine.submit({"AAPL", ob::Side::Buy,  ob::OrderType::Limit, 10200, 30});
+    engine.submit({"AAPL", ob::Side::Buy, ob::OrderType::Limit, 10200, 30});
 
     ASSERT_EQ(seen.size(), 2u);
     EXPECT_EQ(seen[0].price, 10100);
@@ -149,8 +149,8 @@ TEST(MatchingEngine, ModifyToZeroQuantityCancelsTheOrder) {
 
     const auto r = engine.modify(a.id, 10100, 0);
 
-    EXPECT_EQ(r.status, ob::Status::Cancelled);   // what does it actually say?
-    EXPECT_FALSE(engine.cancel(a.id));            // and is it really gone?
+    EXPECT_EQ(r.status, ob::Status::Cancelled);  // what does it actually say?
+    EXPECT_FALSE(engine.cancel(a.id));           // and is it really gone?
 }
 TEST(MatchingEngine, PassivelyFilledOrderIsForgotten) {
     ob::MatchingEngine engine;

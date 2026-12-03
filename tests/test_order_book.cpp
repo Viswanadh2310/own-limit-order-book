@@ -1,7 +1,9 @@
 #include <gtest/gtest.h>
-#include <stdexcept>
+
 #include <random>
+#include <stdexcept>
 #include <vector>
+
 #include "orderbook/order_book.hpp"
 
 TEST(OrderBook, EmptyBookHasNoPrices) {
@@ -14,7 +16,7 @@ TEST(OrderBook, EmptyBookHasNoPrices) {
 TEST(OrderBook, RestingOrdersSetBestPrices) {
     ob::OrderBook book;
 
-    book.addOrder(ob::Order{1, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
     book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10200, 30});
 
     ASSERT_TRUE(book.bestBid().has_value());
@@ -50,7 +52,7 @@ TEST(OrderBook, TradeHappensAtRestingPrice) {
     auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10200, 50});
 
     ASSERT_EQ(trades.size(), 1u);
-    EXPECT_EQ(trades[0].price, 10100);   // NOT 10200
+    EXPECT_EQ(trades[0].price, 10100);  // NOT 10200
 }
 
 TEST(OrderBook, IncomingOrderPartiallyFilledThenRests) {
@@ -94,9 +96,9 @@ TEST(OrderBook, SweepAcrossTwoPriceLevels) {
     auto trades = book.addOrder(ob::Order{3, ob::Side::Buy, ob::OrderType::Limit, 10200, 30});
 
     ASSERT_EQ(trades.size(), 2u);
-    EXPECT_EQ(trades[0].price, 10100);   // best level first
+    EXPECT_EQ(trades[0].price, 10100);  // best level first
     EXPECT_EQ(trades[0].quantity, 20u);
-    EXPECT_EQ(trades[1].price, 10200);   // then the next level, at ITS price
+    EXPECT_EQ(trades[1].price, 10200);  // then the next level, at ITS price
     EXPECT_EQ(trades[1].quantity, 10u);
 
     // 10 left resting at 10200 on the ask side.
@@ -115,7 +117,7 @@ TEST(OrderBook, TimePriorityWithinALevel) {
     auto trades = book.addOrder(ob::Order{3, ob::Side::Buy, ob::OrderType::Limit, 10100, 30});
 
     ASSERT_EQ(trades.size(), 2u);
-    EXPECT_EQ(trades[0].sellId, 1u);     // first in, first filled
+    EXPECT_EQ(trades[0].sellId, 1u);  // first in, first filled
     EXPECT_EQ(trades[1].sellId, 2u);
     EXPECT_EQ(trades[1].quantity, 10u);
 }
@@ -133,12 +135,12 @@ TEST(OrderBook, NoCrossMeansNoTrade) {
 TEST(OrderBook, IncomingSellMatchesRestingBid) {
     ob::OrderBook book;
 
-    book.addOrder(ob::Order{1, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
     auto trades = book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
 
     ASSERT_EQ(trades.size(), 1u);
-    EXPECT_EQ(trades[0].buyId, 1u);      // resting order is the buyer
-    EXPECT_EQ(trades[0].sellId, 2u);     // incoming order is the seller
+    EXPECT_EQ(trades[0].buyId, 1u);   // resting order is the buyer
+    EXPECT_EQ(trades[0].sellId, 2u);  // incoming order is the seller
     EXPECT_EQ(trades[0].price, 10100);
     EXPECT_EQ(trades[0].quantity, 50u);
 
@@ -151,11 +153,11 @@ TEST(OrderBook, SellerGetsTheBetterRestingPrice) {
 
     // Buyer is bidding 10200. Seller would accept 10100 — and gets 10200,
     // because the resting order's price is the trade price.
-    book.addOrder(ob::Order{1, ob::Side::Buy,  ob::OrderType::Limit, 10200, 50});
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10200, 50});
     auto trades = book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
 
     ASSERT_EQ(trades.size(), 1u);
-    EXPECT_EQ(trades[0].price, 10200);   // NOT 10100
+    EXPECT_EQ(trades[0].price, 10200);  // NOT 10100
 }
 
 TEST(OrderBook, SellSweepsDownThroughBidLevels) {
@@ -168,19 +170,19 @@ TEST(OrderBook, SellSweepsDownThroughBidLevels) {
     auto trades = book.addOrder(ob::Order{3, ob::Side::Sell, ob::OrderType::Limit, 10100, 30});
 
     ASSERT_EQ(trades.size(), 2u);
-    EXPECT_EQ(trades[0].price, 10200);   // best bid first
+    EXPECT_EQ(trades[0].price, 10200);  // best bid first
     EXPECT_EQ(trades[0].quantity, 20u);
     EXPECT_EQ(trades[1].price, 10100);
     EXPECT_EQ(trades[1].quantity, 10u);
 
     ASSERT_TRUE(book.bestBid().has_value());
-    EXPECT_EQ(*book.bestBid(), 10100);   // 10 left resting there
+    EXPECT_EQ(*book.bestBid(), 10100);  // 10 left resting there
 }
 
 TEST(OrderBook, SellDoesNotCrossWhenBidTooLow) {
     ob::OrderBook book;
 
-    book.addOrder(ob::Order{1, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
     auto trades = book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10200, 50});
 
     EXPECT_TRUE(trades.empty());
@@ -217,7 +219,7 @@ TEST(OrderBook, CancellingAFilledOrderReturnsFalse) {
     ob::OrderBook book;
 
     book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
-    book.addOrder(ob::Order{2, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
     // Order 1 was fully filled, so it is no longer in the book.
 
     EXPECT_FALSE(book.cancelOrder(1));
@@ -231,7 +233,7 @@ TEST(OrderBook, CancelFromMiddleKeepsFifoOrderOfTheRest) {
     book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10100, 10});
     book.addOrder(ob::Order{3, ob::Side::Sell, ob::OrderType::Limit, 10100, 10});
 
-    ASSERT_TRUE(book.cancelOrder(2));   // remove the middle one
+    ASSERT_TRUE(book.cancelOrder(2));  // remove the middle one
 
     // A buyer takes all 20 that remain: should meet 1 first, then 3.
     auto trades = book.addOrder(ob::Order{4, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
@@ -284,8 +286,8 @@ TEST(OrderBook, ModifyToZeroQuantityCancels) {
     auto trades = book.modifyOrder(1, 10100, 0);
 
     EXPECT_TRUE(trades.empty());
-    EXPECT_FALSE(book.bestBid().has_value());   // gone entirely
-    EXPECT_FALSE(book.cancelOrder(1));          // and not in the index
+    EXPECT_FALSE(book.bestBid().has_value());  // gone entirely
+    EXPECT_FALSE(book.cancelOrder(1));         // and not in the index
 }
 
 TEST(OrderBook, ModifyQuantityKeepsThePrice) {
@@ -316,7 +318,7 @@ TEST(OrderBook, ModifyLosesTimePriority) {
     auto trades = book.addOrder(ob::Order{3, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
 
     ASSERT_EQ(trades.size(), 2u);
-    EXPECT_EQ(trades[0].sellId, 2u);   // 2 is now first
+    EXPECT_EQ(trades[0].sellId, 2u);  // 2 is now first
     EXPECT_EQ(trades[1].sellId, 1u);
 }
 
@@ -324,7 +326,7 @@ TEST(OrderBook, ModifyToACrossingPriceTradesImmediately) {
     ob::OrderBook book;
 
     book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10200, 50});
-    book.addOrder(ob::Order{2, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
     // No cross yet: bid 10100, ask 10200.
 
     // The buyer raises to 10200, which now crosses the resting ask.
@@ -346,7 +348,7 @@ TEST(OrderBook, ModifyMovesTheOrderToTheNewPriceLevel) {
     book.modifyOrder(1, 10000, 50);
 
     ASSERT_TRUE(book.bestBid().has_value());
-    EXPECT_EQ(*book.bestBid(), 10000);   // old level gone, new one created
+    EXPECT_EQ(*book.bestBid(), 10000);  // old level gone, new one created
 }
 TEST(OrderBook, MarketOrderOnEmptyBookDoesNothing) {
     ob::OrderBook book;
@@ -354,7 +356,7 @@ TEST(OrderBook, MarketOrderOnEmptyBookDoesNothing) {
     auto trades = book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Market, 0, 50});
 
     EXPECT_TRUE(trades.empty());
-    EXPECT_FALSE(book.bestBid().has_value());   // never rests
+    EXPECT_FALSE(book.bestBid().has_value());  // never rests
     EXPECT_FALSE(book.bestAsk().has_value());
 }
 
@@ -369,7 +371,7 @@ TEST(OrderBook, MarketOrderIgnoresPriceAndSweeps) {
 
     ASSERT_EQ(trades.size(), 2u);
     EXPECT_EQ(trades[0].price, 10100);
-    EXPECT_EQ(trades[1].price, 99999);   // took the terrible price too
+    EXPECT_EQ(trades[1].price, 99999);  // took the terrible price too
     EXPECT_FALSE(book.bestAsk().has_value());
 }
 
@@ -381,7 +383,7 @@ TEST(OrderBook, MarketOrderRemainderIsDiscarded) {
 
     ASSERT_EQ(trades.size(), 1u);
     EXPECT_EQ(trades[0].quantity, 20u);
-    EXPECT_FALSE(book.bestBid().has_value());   // the other 30 vanish
+    EXPECT_FALSE(book.bestBid().has_value());  // the other 30 vanish
 }
 
 TEST(OrderBook, IocFillsWhatItCanThenDiscardsTheRest) {
@@ -392,7 +394,7 @@ TEST(OrderBook, IocFillsWhatItCanThenDiscardsTheRest) {
 
     ASSERT_EQ(trades.size(), 1u);
     EXPECT_EQ(trades[0].quantity, 20u);
-    EXPECT_FALSE(book.bestBid().has_value());   // remainder does not rest
+    EXPECT_FALSE(book.bestBid().has_value());  // remainder does not rest
 }
 
 TEST(OrderBook, IocRespectsItsLimitPrice) {
@@ -405,7 +407,7 @@ TEST(OrderBook, IocRespectsItsLimitPrice) {
 
     EXPECT_TRUE(trades.empty());
     EXPECT_FALSE(book.bestBid().has_value());
-    EXPECT_EQ(*book.bestAsk(), 10200);   // untouched
+    EXPECT_EQ(*book.bestAsk(), 10200);  // untouched
 }
 
 TEST(OrderBook, IocSellWorksTheSameWay) {
@@ -427,9 +429,9 @@ TEST(OrderBook, FokKilledWhenNotEnoughQuantity) {
     auto trades = book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::FOK, 10100, 50});
 
     EXPECT_TRUE(trades.empty());
-    EXPECT_FALSE(book.bestBid().has_value());        // never rests
+    EXPECT_FALSE(book.bestBid().has_value());  // never rests
     ASSERT_TRUE(book.bestAsk().has_value());
-    EXPECT_EQ(*book.bestAsk(), 10100);               // seller untouched
+    EXPECT_EQ(*book.bestAsk(), 10100);  // seller untouched
 
     // The resting order still has all 20 — nothing was partially taken.
     auto t = book.addOrder(ob::Order{3, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
@@ -466,9 +468,9 @@ TEST(OrderBook, FokFillsAcrossSeveralLevels) {
     EXPECT_EQ(trades[0].price, 10100);
     EXPECT_EQ(trades[1].price, 10200);
     EXPECT_EQ(trades[2].price, 10300);
-    EXPECT_EQ(trades[2].quantity, 10u);   // only 10 of the last level taken
+    EXPECT_EQ(trades[2].quantity, 10u);  // only 10 of the last level taken
 
-    EXPECT_EQ(*book.bestAsk(), 10300);    // 10 left there
+    EXPECT_EQ(*book.bestAsk(), 10300);  // 10 left there
 }
 
 TEST(OrderBook, FokRespectsItsLimitPrice) {
@@ -511,7 +513,7 @@ TEST(OrderBook, ContainsAndOrderCountTrackTheBook) {
     EXPECT_EQ(book.orderCount(), 0u);
     EXPECT_FALSE(book.contains(1));
 
-    book.addOrder(ob::Order{1, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
     book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10200, 50});
 
     EXPECT_EQ(book.orderCount(), 2u);
@@ -527,7 +529,7 @@ TEST(OrderBook, FilledOrdersLeaveTheIndex) {
     ob::OrderBook book;
 
     book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
-    book.addOrder(ob::Order{2, ob::Side::Buy,  ob::OrderType::Limit, 10100, 50});
+    book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
 
     // Both fully filled, so neither rests.
     EXPECT_EQ(book.orderCount(), 0u);
@@ -539,10 +541,10 @@ TEST(OrderBook, MarketAndIocOrdersNeverEnterTheIndex) {
     ob::OrderBook book;
 
     book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
-    book.addOrder(ob::Order{2, ob::Side::Buy,  ob::OrderType::IOC,   10100, 50});
+    book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::IOC, 10100, 50});
 
     EXPECT_FALSE(book.contains(2));
-    EXPECT_EQ(book.orderCount(), 0u);   // seller filled, IOC remainder discarded
+    EXPECT_EQ(book.orderCount(), 0u);  // seller filled, IOC remainder discarded
 }
 
 TEST(OrderBook, MidPriceNeedsBothSides) {
@@ -551,7 +553,7 @@ TEST(OrderBook, MidPriceNeedsBothSides) {
     EXPECT_FALSE(book.midPrice().has_value());
 
     book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
-    EXPECT_FALSE(book.midPrice().has_value());   // one side only
+    EXPECT_FALSE(book.midPrice().has_value());  // one side only
 
     book.addOrder(ob::Order{2, ob::Side::Sell, ob::OrderType::Limit, 10300, 50});
     ASSERT_TRUE(book.midPrice().has_value());
@@ -560,20 +562,17 @@ TEST(OrderBook, MidPriceNeedsBothSides) {
 TEST(OrderBook, ZeroQuantityThrows) {
     ob::OrderBook book;
 
-    EXPECT_THROW(
-        book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 0}),
-        std::invalid_argument);
+    EXPECT_THROW(book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 0}),
+                 std::invalid_argument);
 }
 
 TEST(OrderBook, NonPositivePriceThrowsForLimitOrders) {
     ob::OrderBook book;
 
-    EXPECT_THROW(
-        book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 0, 50}),
-        std::invalid_argument);
-    EXPECT_THROW(
-        book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, -5, 50}),
-        std::invalid_argument);
+    EXPECT_THROW(book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 0, 50}),
+                 std::invalid_argument);
+    EXPECT_THROW(book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, -5, 50}),
+                 std::invalid_argument);
 }
 
 TEST(OrderBook, MarketOrdersAreExemptFromThePriceCheck) {
@@ -582,8 +581,7 @@ TEST(OrderBook, MarketOrdersAreExemptFromThePriceCheck) {
     book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 20});
 
     // Price 0 is fine here: a Market order ignores it.
-    EXPECT_NO_THROW(
-        book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Market, 0, 20}));
+    EXPECT_NO_THROW(book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Market, 0, 20}));
 }
 
 TEST(OrderBook, DuplicateIdThrows) {
@@ -591,9 +589,8 @@ TEST(OrderBook, DuplicateIdThrows) {
 
     book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
 
-    EXPECT_THROW(
-        book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10200, 50}),
-        std::invalid_argument);
+    EXPECT_THROW(book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10200, 50}),
+                 std::invalid_argument);
 }
 
 TEST(OrderBook, IdIsReusableOnceTheOrderHasLeftTheBook) {
@@ -603,8 +600,7 @@ TEST(OrderBook, IdIsReusableOnceTheOrderHasLeftTheBook) {
     book.cancelOrder(1);
 
     // The id is free again: the check is about orders resting now, not history.
-    EXPECT_NO_THROW(
-        book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50}));
+    EXPECT_NO_THROW(book.addOrder(ob::Order{1, ob::Side::Buy, ob::OrderType::Limit, 10100, 50}));
 }
 
 TEST(OrderBook, AThrownOrderLeavesTheBookUnchanged) {
@@ -612,9 +608,8 @@ TEST(OrderBook, AThrownOrderLeavesTheBookUnchanged) {
 
     book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
 
-    EXPECT_THROW(
-        book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 0}),
-        std::invalid_argument);
+    EXPECT_THROW(book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 0}),
+                 std::invalid_argument);
 
     EXPECT_EQ(book.orderCount(), 1u);
     EXPECT_EQ(*book.bestAsk(), 10100);
@@ -622,13 +617,13 @@ TEST(OrderBook, AThrownOrderLeavesTheBookUnchanged) {
 TEST(OrderBook, RandomOperationsNeverCrossTheBook) {
     ob::OrderBook book;
 
-    std::mt19937 rng(12345);   // fixed seed: a failure is reproducible
+    std::mt19937 rng(12345);  // fixed seed: a failure is reproducible
     std::uniform_int_distribution<int> priceDist(9900, 10300);
     std::uniform_int_distribution<int> qtyDist(1, 100);
     std::uniform_int_distribution<int> actionDist(0, 99);
     std::uniform_int_distribution<int> typeDist(0, 9);
 
-    std::vector<ob::OrderId> live;   // ids we believe are resting
+    std::vector<ob::OrderId> live;  // ids we believe are resting
     ob::OrderId nextId = 1;
 
     for (int i = 0; i < 20000; ++i) {
@@ -637,21 +632,17 @@ TEST(OrderBook, RandomOperationsNeverCrossTheBook) {
         if (action < 70 || live.empty()) {
             // Add an order. Mostly Limit, occasionally one of the others.
             const int t = typeDist(rng);
-            ob::OrderType type =
-                t < 7 ? ob::OrderType::Limit :
-                t < 8 ? ob::OrderType::Market :
-                t < 9 ? ob::OrderType::IOC : ob::OrderType::FOK;
+            ob::OrderType type = t < 7   ? ob::OrderType::Limit
+                                 : t < 8 ? ob::OrderType::Market
+                                 : t < 9 ? ob::OrderType::IOC
+                                         : ob::OrderType::FOK;
 
-            ob::Order o{
-                nextId++,
-                (rng() % 2) ? ob::Side::Buy : ob::Side::Sell,
-                type,
-                priceDist(rng),
-                static_cast<ob::Quantity>(qtyDist(rng))
-            };
+            ob::Order o{nextId++, (rng() % 2) ? ob::Side::Buy : ob::Side::Sell, type,
+                        priceDist(rng), static_cast<ob::Quantity>(qtyDist(rng))};
 
             book.addOrder(o);
-            if (book.contains(o.id)) live.push_back(o.id);
+            if (book.contains(o.id))
+                live.push_back(o.id);
 
         } else if (action < 85) {
             // Cancel a random id we think is live.
@@ -666,7 +657,8 @@ TEST(OrderBook, RandomOperationsNeverCrossTheBook) {
             live.erase(live.begin() + static_cast<long>(k));
 
             book.modifyOrder(id, priceDist(rng), static_cast<ob::Quantity>(qtyDist(rng)));
-            if (book.contains(id)) live.push_back(id);
+            if (book.contains(id))
+                live.push_back(id);
         }
 
         // THE INVARIANT: if both sides exist, the book must not be crossed.
@@ -680,7 +672,7 @@ TEST(OrderBook, RandomOperationsNeverCrossTheBook) {
     }
 
     // Sanity: the index and the book agree about how many orders exist.
-     EXPECT_LE(book.orderCount(), live.size());
+    EXPECT_LE(book.orderCount(), live.size());
 }
 TEST(OrderBook, ModifyToAnInvalidPriceLeavesTheOrderIntact) {
     ob::OrderBook book;
@@ -725,7 +717,7 @@ TEST(OrderBook, DepthAggregatesQuantityAtEachLevel) {
     book.addOrder(ob::Order{3, ob::Side::Sell, ob::OrderType::Limit, 10200, 40});
 
     const auto d = book.asks(5);
-    ASSERT_EQ(d.size(), 2u);        // two price levels, three orders
+    ASSERT_EQ(d.size(), 2u);  // two price levels, three orders
 
     EXPECT_EQ(d[0].price, 10100);
     EXPECT_EQ(d[0].quantity, 35u);  // 10 + 25 aggregated
@@ -741,7 +733,7 @@ TEST(OrderBook, DepthRespectsTheRequestedLimit) {
                                 ob::OrderType::Limit, 10000 + i, 5});
 
     EXPECT_EQ(book.bids(3).size(), 3u);
-    EXPECT_EQ(book.bids(100).size(), 10u);   // fewer levels than asked for
+    EXPECT_EQ(book.bids(100).size(), 10u);  // fewer levels than asked for
     EXPECT_TRUE(book.bids(0).empty());
 }
 
@@ -749,9 +741,9 @@ TEST(OrderBook, DepthFollowsPartialFills) {
     ob::OrderBook book;
 
     book.addOrder(ob::Order{1, ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
-    book.addOrder(ob::Order{2, ob::Side::Buy,  ob::OrderType::Limit, 10100, 20});
+    book.addOrder(ob::Order{2, ob::Side::Buy, ob::OrderType::Limit, 10100, 20});
 
     const auto d = book.asks(5);
     ASSERT_EQ(d.size(), 1u);
-    EXPECT_EQ(d[0].quantity, 30u);   // 50 - 20 traded
+    EXPECT_EQ(d[0].quantity, 30u);  // 50 - 20 traded
 }

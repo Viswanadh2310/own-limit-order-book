@@ -1,7 +1,7 @@
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
-#include <fstream>
 
 #include "orderbook/matching_engine.hpp"
 
@@ -9,25 +9,30 @@ namespace {
 
 const char* statusName(ob::Status s) {
     switch (s) {
-        case ob::Status::Resting:         return "RESTING";
-        case ob::Status::PartiallyFilled: return "PARTIALLY_FILLED";
-        case ob::Status::Filled:          return "FILLED";
-        case ob::Status::Cancelled:       return "CANCELLED";
-        case ob::Status::Rejected:        return "REJECTED";
+        case ob::Status::Resting:
+            return "RESTING";
+        case ob::Status::PartiallyFilled:
+            return "PARTIALLY_FILLED";
+        case ob::Status::Filled:
+            return "FILLED";
+        case ob::Status::Cancelled:
+            return "CANCELLED";
+        case ob::Status::Rejected:
+            return "REJECTED";
     }
     return "UNKNOWN";
 }
 
 void printReport(const ob::ExecutionReport& r) {
-    std::cout << "ORDER " << r.id << ' ' << statusName(r.status)
-              << " filled=" << r.filledQuantity
+    std::cout << "ORDER " << r.id << ' ' << statusName(r.status) << " filled=" << r.filledQuantity
               << " remaining=" << r.remainingQuantity;
-    if (!r.reason.empty()) std::cout << " reason=" << r.reason;
+    if (!r.reason.empty())
+        std::cout << " reason=" << r.reason;
     std::cout << '\n';
 
     for (const auto& t : r.trades)
-        std::cout << "TRADE buy=" << t.buyId << " sell=" << t.sellId
-                  << " qty=" << t.quantity << " price=" << t.price << '\n';
+        std::cout << "TRADE buy=" << t.buyId << " sell=" << t.sellId << " qty=" << t.quantity
+                  << " price=" << t.price << '\n';
 }
 
 // Parse BUY/SELL into Side.
@@ -35,8 +40,7 @@ bool parseSide(const std::string& token, ob::Side& out) {
     if (token == "BUY") {
         out = ob::Side::Buy;
         return true;
-    }
-    else if (token == "SELL") {
+    } else if (token == "SELL") {
         out = ob::Side::Sell;
         return true;
     }
@@ -48,17 +52,13 @@ bool parseSide(const std::string& token, ob::Side& out) {
 bool parseType(const std::string& token, ob::OrderType& out) {
     if (token == "LIMIT") {
         out = ob::OrderType::Limit;
-    }
-    else if (token == "MARKET") {
+    } else if (token == "MARKET") {
         out = ob::OrderType::Market;
-    }
-    else if (token == "IOC") {
+    } else if (token == "IOC") {
         out = ob::OrderType::IOC;
-    }
-    else if (token == "FOK") {
+    } else if (token == "FOK") {
         out = ob::OrderType::FOK;
-    }
-    else {
+    } else {
         return false;
     }
 
@@ -85,7 +85,6 @@ void printBook(const ob::MatchingEngine& engine, const std::string& symbol) {
 
 }  // namespace
 
-
 int main(int argc, char* argv[]) {
     ob::MatchingEngine engine;
     std::string line;
@@ -108,13 +107,12 @@ int main(int argc, char* argv[]) {
         std::istringstream in(line);
         std::string command;
 
-        if (!(in >> command)) continue;
-        if (command[0] == '#') continue;
+        if (!(in >> command))
+            continue;
+        if (command[0] == '#')
+            continue;
 
         if (command == "ADD") {
-
-           
-
             std::string symbol, sideToken, typeToken;
             ob::Quantity quantity;
             ob::Price price;
@@ -132,25 +130,20 @@ int main(int argc, char* argv[]) {
                 continue;
             }
 
-            ob::OrderRequest request{
-                symbol, side, type, price, quantity
-            };
+            ob::OrderRequest request{symbol, side, type, price, quantity};
 
             printReport(engine.submit(request));
 
         } else if (command == "CANCEL") {
-
             ob::OrderId id;
             if (!(in >> id)) {
                 std::cout << "ERROR line " << lineNo << ": bad CANCEL\n";
                 continue;
             }
 
-            std::cout << "CANCEL " << id
-                      << (engine.cancel(id) ? " OK\n" : " FAILED\n");
+            std::cout << "CANCEL " << id << (engine.cancel(id) ? " OK\n" : " FAILED\n");
 
         } else if (command == "MODIFY") {
-
             ob::OrderId id;
             ob::Price price;
             ob::Quantity qty;
@@ -163,7 +156,6 @@ int main(int argc, char* argv[]) {
             printReport(engine.modify(id, price, qty));
 
         } else if (command == "BOOK") {
-
             std::string symbol;
             if (!(in >> symbol)) {
                 std::cout << "ERROR line " << lineNo << ": bad BOOK\n";
@@ -174,14 +166,11 @@ int main(int argc, char* argv[]) {
 
         } else if (command == "STATS") {
             const auto s = engine.stats();
-            std::cout << "STATS orders=" << s.ordersSubmitted
-                      << " trades=" << s.tradeCount
-                      << " symbols=" << s.symbolCount
-                      << " resting=" << s.restingOrders << '\n';
+            std::cout << "STATS orders=" << s.ordersSubmitted << " trades=" << s.tradeCount
+                      << " symbols=" << s.symbolCount << " resting=" << s.restingOrders << '\n';
 
         } else {
-            std::cout << "ERROR line " << lineNo
-                      << ": unknown command " << command << '\n';
+            std::cout << "ERROR line " << lineNo << ": unknown command " << command << '\n';
         }
     }
 

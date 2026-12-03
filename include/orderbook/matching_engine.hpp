@@ -13,10 +13,10 @@ namespace ob {
 // What the caller asks for. No id: the engine assigns that.
 struct OrderRequest {
     std::string symbol;
-    Side        side;
-    OrderType   type;
-    Price       price;
-    Quantity    quantity;
+    Side side;
+    OrderType type;
+    Price price;
+    Quantity quantity;
 };
 
 enum class Status {
@@ -29,24 +29,24 @@ enum class Status {
 
 // What the caller gets back.
 struct ExecutionReport {
-    OrderId            id;
-    Status             status;
-    Quantity           filledQuantity;
-    Quantity           remainingQuantity;
+    OrderId id;
+    Status status;
+    Quantity filledQuantity;
+    Quantity remainingQuantity;
     std::vector<Trade> trades;
-    std::string        reason;   // only set when status is Rejected
+    std::string reason;  // only set when status is Rejected
 };
 struct EngineStats {
-    OrderId     ordersSubmitted;   // ids assigned so far
+    OrderId ordersSubmitted;  // ids assigned so far
     std::size_t tradeCount;
     std::size_t symbolCount;
-    std::size_t restingOrders;     // across all books
+    std::size_t restingOrders;  // across all books
 };
 
 class MatchingEngine {
 public:
     ExecutionReport submit(const OrderRequest& request);
-    bool            cancel(OrderId id);
+    bool cancel(OrderId id);
     ExecutionReport modify(OrderId id, Price newPrice, Quantity newQuantity);
 
     // Called once per trade, in the order trades occur.
@@ -57,7 +57,7 @@ public:
 
 private:
     std::unordered_map<std::string, OrderBook> books_;
-    std::unordered_map<OrderId, std::string>   symbolOf_;   // which book holds each live order
+    std::unordered_map<OrderId, std::string> symbolOf_;  // which book holds each live order
     std::vector<std::function<void(const Trade&)>> callbacks_;
     OrderId nextId_ = 1;
     std::size_t tradeCount_ = 0;

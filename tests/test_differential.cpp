@@ -10,16 +10,19 @@ namespace {
 
 // Compare two trade lists element by element, with a message naming the
 // operation number so a failure can be traced back to the input sequence.
-void expectSameTrades(const std::vector<ob::Trade>& real,
-                      const std::vector<ob::Trade>& reference,
+void expectSameTrades(const std::vector<ob::Trade>& real, const std::vector<ob::Trade>& reference,
                       int op) {
     ASSERT_EQ(real.size(), reference.size()) << "trade count differs at op " << op;
 
     for (std::size_t k = 0; k < real.size(); ++k) {
-        EXPECT_EQ(real[k].buyId,    reference[k].buyId)    << "buyId differs, op " << op << " trade " << k;
-        EXPECT_EQ(real[k].sellId,   reference[k].sellId)   << "sellId differs, op " << op << " trade " << k;
-        EXPECT_EQ(real[k].price,    reference[k].price)    << "price differs, op " << op << " trade " << k;
-        EXPECT_EQ(real[k].quantity, reference[k].quantity) << "quantity differs, op " << op << " trade " << k;
+        EXPECT_EQ(real[k].buyId, reference[k].buyId)
+            << "buyId differs, op " << op << " trade " << k;
+        EXPECT_EQ(real[k].sellId, reference[k].sellId)
+            << "sellId differs, op " << op << " trade " << k;
+        EXPECT_EQ(real[k].price, reference[k].price)
+            << "price differs, op " << op << " trade " << k;
+        EXPECT_EQ(real[k].quantity, reference[k].quantity)
+            << "quantity differs, op " << op << " trade " << k;
     }
 }
 
@@ -27,8 +30,8 @@ void expectSameTrades(const std::vector<ob::Trade>& real,
 
 TEST(Differential, EnginesAgreeOnRandomSequences) {
     for (unsigned seed = 1; seed <= 200; ++seed) {
-        ob::OrderBook       real;
-        ref::ReferenceBook  reference;
+        ob::OrderBook real;
+        ref::ReferenceBook reference;
 
         std::mt19937 rng(seed);
         std::uniform_int_distribution<int> priceDist(9900, 10100);
@@ -42,18 +45,13 @@ TEST(Differential, EnginesAgreeOnRandomSequences) {
         for (int op = 0; op < 300; ++op) {
             if (actionDist(rng) < 80 || seen.empty()) {
                 const int t = typeDist(rng);
-                const ob::OrderType type =
-                    t < 70 ? ob::OrderType::Limit  :
-                    t < 80 ? ob::OrderType::Market :
-                    t < 90 ? ob::OrderType::IOC    : ob::OrderType::FOK;
+                const ob::OrderType type = t < 70   ? ob::OrderType::Limit
+                                           : t < 80 ? ob::OrderType::Market
+                                           : t < 90 ? ob::OrderType::IOC
+                                                    : ob::OrderType::FOK;
 
-                const ob::Order o{
-                    nextId++,
-                    (rng() % 2) ? ob::Side::Buy : ob::Side::Sell,
-                    type,
-                    priceDist(rng),
-                    static_cast<ob::Quantity>(qtyDist(rng))
-                };
+                const ob::Order o{nextId++, (rng() % 2) ? ob::Side::Buy : ob::Side::Sell, type,
+                                  priceDist(rng), static_cast<ob::Quantity>(qtyDist(rng))};
 
                 const auto a = real.addOrder(o);
                 const auto b = reference.addOrder(o);
@@ -69,8 +67,8 @@ TEST(Differential, EnginesAgreeOnRandomSequences) {
                 const bool a = real.cancelOrder(id);
                 const bool b = reference.cancelOrder(id);
 
-                EXPECT_EQ(a, b) << "cancel disagreement: seed " << seed
-                                << ", op " << op << ", id " << id;
+                EXPECT_EQ(a, b) << "cancel disagreement: seed " << seed << ", op " << op << ", id "
+                                << id;
             }
         }
     }

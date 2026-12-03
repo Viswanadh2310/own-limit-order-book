@@ -5,9 +5,9 @@
 namespace ob {
 
 ExecutionReport MatchingEngine::submit(const OrderRequest& request) {
-    const OrderId id = nextId_++;   // every request consumes an id, valid or not
+    const OrderId id = nextId_++;  // every request consumes an id, valid or not
 
-    OrderBook& book = books_[request.symbol];   // creates the book on first use
+    OrderBook& book = books_[request.symbol];  // creates the book on first use
 
     const Order order{id, request.side, request.type, request.price, request.quantity};
 
@@ -24,8 +24,7 @@ ExecutionReport MatchingEngine::submit(const OrderRequest& request) {
 
     // Sum what actually traded.
     Quantity filled = 0;
-    for (const auto& t : trades)filled += t.quantity;
-
+    for (const auto& t : trades) filled += t.quantity;
 
     const bool isLive = book.contains(id);
 
@@ -33,36 +32,30 @@ ExecutionReport MatchingEngine::submit(const OrderRequest& request) {
 
     if (filled == request.quantity) {
         status = Status::Filled;
-    }
-    else if (isLive) {
+    } else if (isLive) {
         if (filled == 0)
             status = Status::Resting;
         else
             status = Status::PartiallyFilled;
-    }
-    else {
+    } else {
         status = Status::Cancelled;
     }
-
 
     if (isLive) {
         symbolOf_[id] = request.symbol;
     }
     for (const auto& t : trades) {
-    if (!book.contains(t.buyId))
-        symbolOf_.erase(t.buyId);
+        if (!book.contains(t.buyId))
+            symbolOf_.erase(t.buyId);
 
-    if (!book.contains(t.sellId))
-        symbolOf_.erase(t.sellId);
-
+        if (!book.contains(t.sellId))
+            symbolOf_.erase(t.sellId);
     }
     tradeCount_ += trades.size();
     for (const auto& t : trades)
-        for (const auto& cb : callbacks_)
-            cb(t);
+        for (const auto& cb : callbacks_) cb(t);
 
-    return ExecutionReport{id, status, filled,
-                           request.quantity - filled, trades, ""};
+    return ExecutionReport{id, status, filled, request.quantity - filled, trades, ""};
 }
 
 void MatchingEngine::onTrade(std::function<void(const Trade&)> callback) {
@@ -75,11 +68,13 @@ const OrderBook* MatchingEngine::book(const std::string& symbol) const {
 }
 bool MatchingEngine::cancel(OrderId id) {
     auto it = symbolOf_.find(id);
-    if (it == symbolOf_.end()) return false;
+    if (it == symbolOf_.end())
+        return false;
 
     // Find the corresponding book.
     auto bookIt = books_.find(it->second);
-    if (bookIt == books_.end()) return false;
+    if (bookIt == books_.end())
+        return false;
 
     // Cancel the order and remove its symbol mapping.
     bool cancelled = bookIt->second.cancelOrder(id);
@@ -104,8 +99,7 @@ ExecutionReport MatchingEngine::modify(OrderId id, Price newPrice, Quantity newQ
 
     // Calculate the total filled quantity.
     Quantity filled = 0;
-    for (const auto& t : trades)
-        filled += t.quantity;
+    for (const auto& t : trades) filled += t.quantity;
 
     // Check whether the modified order is still in the book.
     const bool isLive = book.contains(id);
@@ -115,17 +109,14 @@ ExecutionReport MatchingEngine::modify(OrderId id, Price newPrice, Quantity newQ
 
     if (newQuantity == 0) {
         status = Status::Cancelled;
-    }
-    else if (filled == newQuantity) {
+    } else if (filled == newQuantity) {
         status = Status::Filled;
-    }
-    else if (isLive) {
+    } else if (isLive) {
         if (filled == 0)
             status = Status::Resting;
         else
             status = Status::PartiallyFilled;
-    }
-    else {
+    } else {
         status = Status::Cancelled;
     }
 
@@ -133,27 +124,24 @@ ExecutionReport MatchingEngine::modify(OrderId id, Price newPrice, Quantity newQ
     if (isLive) {
         symbolOf_[id] = symbol;
     }
-    
+
     else {
         symbolOf_.erase(id);
     }
     for (const auto& t : trades) {
-    if (!book.contains(t.buyId))
-        symbolOf_.erase(t.buyId);
+        if (!book.contains(t.buyId))
+            symbolOf_.erase(t.buyId);
 
-    if (!book.contains(t.sellId))
-        symbolOf_.erase(t.sellId);
+        if (!book.contains(t.sellId))
+            symbolOf_.erase(t.sellId);
     }
 
     // Notify trade callbacks.
     tradeCount_ += trades.size();
     for (const auto& t : trades)
-        for (const auto& cb : callbacks_)
-            cb(t);
+        for (const auto& cb : callbacks_) cb(t);
 
-    return ExecutionReport{
-        id, status, filled, newQuantity - filled, trades, ""
-    };
+    return ExecutionReport{id, status, filled, newQuantity - filled, trades, ""};
 }
 EngineStats MatchingEngine::stats() const {
     EngineStats result;

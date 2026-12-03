@@ -11,9 +11,9 @@ namespace ref {
 // Everything resting — both sides — lives in one vector, in arrival order.
 // Every operation scans the whole thing. No index, no maps, no cleverness.
 struct RefOrder {
-    ob::OrderId  id;
-    ob::Side     side;
-    ob::Price    price;
+    ob::OrderId id;
+    ob::Side side;
+    ob::Price price;
     ob::Quantity quantity;
 };
 
@@ -33,7 +33,7 @@ private:
     // earlier order in place. Using <= or >= here silently inverts time
     // priority — verified by planting that bug and watching the differential
     // test fail at seed 1, op 46.
-    
+
     int findBest(const ob::Order& o) const;
 
     std::vector<RefOrder> book_;
@@ -42,7 +42,8 @@ inline int ReferenceBook::findBest(const ob::Order& o) const {
     int best = -1;
 
     for (int i = 0; i < static_cast<int>(book_.size()); ++i) {
-        if (book_[i].side == o.side) continue;
+        if (book_[i].side == o.side)
+            continue;
 
         if (best == -1) {
             best = i;
@@ -70,23 +71,27 @@ inline std::vector<ob::Trade> ReferenceBook::addOrder(const ob::Order& order) {
     if (order.type == ob::OrderType::FOK) {
         ob::Quantity available = 0;
         for (const auto& r : book_) {
-            if (r.side == order.side) continue;
-            const bool ok = (order.side == ob::Side::Buy)
-                ? (order.price >= r.price) : (order.price <= r.price);
-            if (ok) available += r.quantity;
+            if (r.side == order.side)
+                continue;
+            const bool ok =
+                (order.side == ob::Side::Buy) ? (order.price >= r.price) : (order.price <= r.price);
+            if (ok)
+                available += r.quantity;
         }
-        if (available < order.quantity) return trades;
+        if (available < order.quantity)
+            return trades;
     }
 
     while (remaining > 0) {
         const int best = findBest(order);
-        if (best == -1) break;
+        if (best == -1)
+            break;
 
         if (!isMarket) {
-            const bool crosses = (order.side == ob::Side::Buy)
-                ? (order.price >= book_[best].price)
-                : (order.price <= book_[best].price);
-            if (!crosses) break;
+            const bool crosses = (order.side == ob::Side::Buy) ? (order.price >= book_[best].price)
+                                                               : (order.price <= book_[best].price);
+            if (!crosses)
+                break;
         }
 
         const ob::Quantity qty = std::min(remaining, book_[best].quantity);
@@ -101,7 +106,7 @@ inline std::vector<ob::Trade> ReferenceBook::addOrder(const ob::Order& order) {
         book_[best].quantity -= qty;
 
         if (book_[best].quantity == 0)
-            book_.erase(book_.begin() + best);   // keeps arrival order
+            book_.erase(book_.begin() + best);  // keeps arrival order
     }
 
     // Only Limit orders rest.

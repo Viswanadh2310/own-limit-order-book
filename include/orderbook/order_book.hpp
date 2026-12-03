@@ -1,11 +1,11 @@
 #pragma once
-#include <unordered_map>
+#include <cstddef>
+#include <functional>  // std::greater, std::less
 #include <list>
-#include <functional>   // std::greater, std::less
 #include <map>
 #include <optional>
+#include <unordered_map>
 #include <vector>
-#include <cstddef>
 
 #include "orderbook/types.hpp"
 
@@ -16,8 +16,8 @@ namespace ob {
 // which map this lives in and which key it sits under, and only Limit orders
 // ever rest. Storing them twice means two things that can disagree.
 struct RestingOrder {
-    OrderId  id;
-    Quantity quantity;   // remaining quantity, not the original
+    OrderId id;
+    Quantity quantity;  // remaining quantity, not the original
 };
 
 // Everything resting at a single price, in arrival order (time priority).
@@ -39,7 +39,7 @@ struct OrderLocation {
 // resting there. Individual orders are not exposed — a market data feed
 // publishes aggregate depth, not the identity of each resting order.
 struct DepthLevel {
-    Price    price;
+    Price price;
     Quantity quantity;
 };
 
@@ -52,11 +52,11 @@ public:
     std::optional<Price> bestBid() const;
     std::optional<Price> bestAsk() const;
     std::optional<Price> spread() const;
-        // Removes a resting order from the book.
+    // Removes a resting order from the book.
     // Returns false if the id is unknown — never rested, already filled,
     // or already cancelled.
     bool cancelOrder(OrderId id);
-        // Changes a resting order's price and/or quantity.
+    // Changes a resting order's price and/or quantity.
     // Implemented as cancel-then-re-add, so the order goes to the BACK of the
     // queue at its new price: modifying costs you your time priority.
     // A newQuantity of 0 just cancels. An unknown id does nothing.
@@ -70,7 +70,7 @@ public:
 
     // Midpoint between best bid and best ask; nullopt unless both exist.
     std::optional<Price> midPrice() const;
-        // Pre-size the order index for an expected number of resting orders.
+    // Pre-size the order index for an expected number of resting orders.
     // Optional: it only avoids rehashing, it changes no behaviour.
     void reserve(std::size_t expectedOrders);
     // The best `depth` price levels on each side, best first.
