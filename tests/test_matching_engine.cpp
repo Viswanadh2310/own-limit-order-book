@@ -152,3 +152,15 @@ TEST(MatchingEngine, ModifyToZeroQuantityCancelsTheOrder) {
     EXPECT_EQ(r.status, ob::Status::Cancelled);   // what does it actually say?
     EXPECT_FALSE(engine.cancel(a.id));            // and is it really gone?
 }
+TEST(MatchingEngine, PassivelyFilledOrderIsForgotten) {
+    ob::MatchingEngine engine;
+
+    const auto a = engine.submit({"AAPL", ob::Side::Sell, ob::OrderType::Limit, 10100, 50});
+    engine.submit({"AAPL", ob::Side::Buy, ob::OrderType::Limit, 10100, 50});
+    // Order `a` was filled by someone else's order, so it no longer exists.
+
+    const auto r = engine.modify(a.id, 10200, 50);
+    EXPECT_EQ(r.status, ob::Status::Rejected);
+
+    EXPECT_FALSE(engine.cancel(a.id));
+}

@@ -20,10 +20,8 @@ ExecutionReport MatchingEngine::submit(const OrderRequest& request) {
 
     // Sum what actually traded.
     Quantity filled = 0;
-    for (const auto& t : trades)
-        filled += t.quantity;
+    for (const auto& t : trades)filled += t.quantity;
 
-    // ===== BLANK (1): Determine the order status =====
 
     const bool isLive = book.contains(id);
 
@@ -45,6 +43,14 @@ ExecutionReport MatchingEngine::submit(const OrderRequest& request) {
 
     if (isLive) {
         symbolOf_[id] = request.symbol;
+    }
+    for (const auto& t : trades) {
+    if (!book.contains(t.buyId))
+        symbolOf_.erase(t.buyId);
+
+    if (!book.contains(t.sellId))
+        symbolOf_.erase(t.sellId);
+
     }
     tradeCount_ += trades.size();
     for (const auto& t : trades)
@@ -123,8 +129,16 @@ ExecutionReport MatchingEngine::modify(OrderId id, Price newPrice, Quantity newQ
     if (isLive) {
         symbolOf_[id] = symbol;
     }
+    
     else {
         symbolOf_.erase(id);
+    }
+    for (const auto& t : trades) {
+    if (!book.contains(t.buyId))
+        symbolOf_.erase(t.buyId);
+
+    if (!book.contains(t.sellId))
+        symbolOf_.erase(t.sellId);
     }
 
     // Notify trade callbacks.
