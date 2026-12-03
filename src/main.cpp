@@ -1,6 +1,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <fstream>
 
 #include "orderbook/matching_engine.hpp"
 
@@ -29,7 +30,6 @@ void printReport(const ob::ExecutionReport& r) {
                   << " qty=" << t.quantity << " price=" << t.price << '\n';
 }
 
-// ===== YOUR TURN (1) =====
 // Parse BUY/SELL into Side.
 bool parseSide(const std::string& token, ob::Side& out) {
     if (token == "BUY") {
@@ -44,7 +44,6 @@ bool parseSide(const std::string& token, ob::Side& out) {
     return false;
 }
 
-// ===== YOUR TURN (2) =====
 // Parse LIMIT/MARKET/IOC/FOK into OrderType.
 bool parseType(const std::string& token, ob::OrderType& out) {
     if (token == "LIMIT") {
@@ -86,12 +85,25 @@ void printBook(const ob::MatchingEngine& engine, const std::string& symbol) {
 
 }  // namespace
 
-int main() {
+
+int main(int argc, char* argv[]) {
     ob::MatchingEngine engine;
     std::string line;
     int lineNo = 0;
 
-    while (std::getline(std::cin, line)) {
+    std::ifstream file;
+    if (argc > 1) {
+        file.open(argv[1]);
+
+        if (!file.is_open()) {
+            std::cerr << "Error: could not open file: " << argv[1] << '\n';
+            return 1;
+        }
+    }
+
+    std::istream& input = (argc > 1) ? file : std::cin;
+
+    while (std::getline(input, line)) {
         ++lineNo;
         std::istringstream in(line);
         std::string command;
@@ -101,7 +113,7 @@ int main() {
 
         if (command == "ADD") {
 
-            // ===== YOUR TURN (3) =====
+           
 
             std::string symbol, sideToken, typeToken;
             ob::Quantity quantity;
