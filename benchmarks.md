@@ -141,6 +141,69 @@ might not. The reserve size of 8 is tuned to this synthetic workload, where
 each aggressor sweeps about five resting orders.
 
 ---
+
+# Current workload (3 Dec 2026)
+
+## Workload change
+
+The benchmark was rewritten to the plan's specification: a 10,000-order warm-up
+book, then 1,000,000 operations at 60% passive adds, 10% aggressive adds and
+30% cancels, with each operation type timed separately. The earlier add-only
+and sweeping workloads no longer exist, so Findings 1 and 2 cannot be
+reproduced against these numbers.
+
+Results are written to `results/bench_summary.csv` (the percentile table) and
+`results/latency_hist.csv` (counts per doubling latency bucket, in nanoseconds).
+
+## Baseline on the realistic workload.
+| Operation | n | mean | p50 | p90 | p99 | p99.9 | max |
+|---|---|---|---|---|---|---|---|
+| passive add | 600,635 | 0.18 | ≤0.10 | 0.30 | 0.60 | 1.80 | 757.50 |
+| aggressive add | 99,532 | 0.23 | ≤0.10 | 0.40 | 1.20 | 2.60 | 459.90 |
+| cancel | 299,833 | 0.51 | 0.50 | 0.80 | 1.40 | 4.70 | 384.70 |
+
+All figures in microseconds. Total: 1,000,000 operations in 0.359 s =
+2,783,286 ops/sec. Single run.
+
+**p50 for both add types is at the clock floor.** Windows `steady_clock` ticks
+about every 100 ns, so 0.10 means "at or below one tick", not "100 ns". Adds
+cannot be measured more precisely with this timer, and any future improvement
+to them would be invisible here.
+
+**Absolute numbers vary a lot between runs on this machine.** The same binary
+and the same seed measured 1.06M ops/sec at 22:00 on 2 Dec and 2.78M at 12:40
+on 3 Dec — a factor of 2.6, with no code change in between. Only ratios
+measured in the same session mean anything.
+
+### Cancels are the slowest operation, and the histogram says why
+
+Predicted before measuring: cancels would be the fastest, since a cancel is one
+hash lookup, one map find and an O(1) list erase, while a passive add does a map
+insert, a list insert and a hash insert. Measured the opposite — cancel p50 is
+0.50 us against ≤0.10 us for adds. The relative ordering held across both
+measurement sessions despite the 2.6x difference in absolute speed, so it is a
+property of the code rather than noise.
+
+The histogram shows the whole cancel distribution shifted right, not a few slow
+outliers dragging the average: cancels peak in the 400-800 ns bucket (160,175 of
+299,833) while passive adds peak at 100-200 ns (346,928 of 600,635). Every
+cancel pays the cost.
+
+That fits the locality hypothesis. A cancel reaches a randomly chosen order
+among 10,000+ separately allocated `std::list` nodes; a passive add appends to a
+list end that was likely touched recently. Random access across scattered heap
+nodes is the worst case for a linked list.
+
+It predicts that a contiguous node pool should help cancels substantially and
+adds not at all. Adds are already at the clock floor, so the pool experiment can
+only be measured on cancels — which is where the hypothesis says the gain is.
+
+**Unexplained:** passive adds show a bump at 12.8-51.2 us (379 operations)
+sitting above the neighbouring buckets, where a smooth tail would decay
+monotonically. Not investigated.
+
+---
+
 ## Finding 3: link-time optimisation — no measurable effect, and a broken method (6 Dec 2026)
 
 **Change.** `INTERPROCEDURAL_OPTIMIZATION` on the `orderbook` library and the
@@ -221,66 +284,6 @@ hardware would not be supportable by measurement.
 - Prefer best-of-N over median-of-N when comparing builds: interference is
   one-sided, so the fastest run is the closest estimate of true speed.
 - Absolute figures from different sessions are not comparable at all.
-
-# Current workload (3 Dec 2026)
-
-## Workload change
-
-The benchmark was rewritten to the plan's specification: a 10,000-order warm-up
-book, then 1,000,000 operations at 60% passive adds, 10% aggressive adds and
-30% cancels, with each operation type timed separately. The earlier add-only
-and sweeping workloads no longer exist, so Findings 1 and 2 cannot be
-reproduced against these numbers.
-
-Results are written to `results/bench_summary.csv` (the percentile table) and
-`results/latency_hist.csv` (counts per doubling latency bucket, in nanoseconds).
-
-## Baseline on the realistic workload.
-| Operation | n | mean | p50 | p90 | p99 | p99.9 | max |
-|---|---|---|---|---|---|---|---|
-| passive add | 600,635 | 0.18 | ≤0.10 | 0.30 | 0.60 | 1.80 | 757.50 |
-| aggressive add | 99,532 | 0.23 | ≤0.10 | 0.40 | 1.20 | 2.60 | 459.90 |
-| cancel | 299,833 | 0.51 | 0.50 | 0.80 | 1.40 | 4.70 | 384.70 |
-
-All figures in microseconds. Total: 1,000,000 operations in 0.359 s =
-2,783,286 ops/sec. Single run.
-
-**p50 for both add types is at the clock floor.** Windows `steady_clock` ticks
-about every 100 ns, so 0.10 means "at or below one tick", not "100 ns". Adds
-cannot be measured more precisely with this timer, and any future improvement
-to them would be invisible here.
-
-**Absolute numbers vary a lot between runs on this machine.** The same binary
-and the same seed measured 1.06M ops/sec at 22:00 on 2 Dec and 2.78M at 12:40
-on 3 Dec — a factor of 2.6, with no code change in between. Only ratios
-measured in the same session mean anything.
-
-### Cancels are the slowest operation, and the histogram says why
-
-Predicted before measuring: cancels would be the fastest, since a cancel is one
-hash lookup, one map find and an O(1) list erase, while a passive add does a map
-insert, a list insert and a hash insert. Measured the opposite — cancel p50 is
-0.50 us against ≤0.10 us for adds. The relative ordering held across both
-measurement sessions despite the 2.6x difference in absolute speed, so it is a
-property of the code rather than noise.
-
-The histogram shows the whole cancel distribution shifted right, not a few slow
-outliers dragging the average: cancels peak in the 400-800 ns bucket (160,175 of
-299,833) while passive adds peak at 100-200 ns (346,928 of 600,635). Every
-cancel pays the cost.
-
-That fits the locality hypothesis. A cancel reaches a randomly chosen order
-among 10,000+ separately allocated `std::list` nodes; a passive add appends to a
-list end that was likely touched recently. Random access across scattered heap
-nodes is the worst case for a linked list.
-
-It predicts that a contiguous node pool should help cancels substantially and
-adds not at all. Adds are already at the clock floor, so the pool experiment can
-only be measured on cancels — which is where the hypothesis says the gain is.
-
-**Unexplained:** passive adds show a bump at 12.8-51.2 us (379 operations)
-sitting above the neighbouring buckets, where a smooth tail would decay
-monotonically. Not investigated.
 
 ---
 
