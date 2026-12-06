@@ -58,6 +58,7 @@ add_executable(unit_tests
   tests/test_differential.cpp
   tests/test_matching_engine.cpp
   tests/test_node_pool.cpp
+  tests/test_level_mask.cpp
 )
 target_link_libraries(unit_tests PRIVATE orderbook GTest::gtest_main)
 target_compile_options(unit_tests PRIVATE -Wall -Wextra -Wpedantic)

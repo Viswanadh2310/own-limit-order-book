@@ -29,17 +29,18 @@ bool restsRemainder(OrderType type) {
 }
 // How much quantity is available to an incoming order at its limit price?
 // Read-only: it inspects the book without changing anything, which is what
-// lets FOK decide before it commits. Templated on the map type because bids_
-// and asks_ have different comparators and are therefore different types.
-template <typename BookSide>
-Quantity availableQuantity(const BookSide& side, Side incomingSide, Price limit, Quantity needed) {
+// lets FOK decide before it commits. Walks occupied levels best-first, which
+// the index mapping guarantees is simply ascending index order.
+template <typename PriceOf>
+Quantity availableQuantity(const std::vector<Level>& levels, const LevelMask& mask,
+                           PriceOf priceOf, Side incomingSide, Price limit, Quantity needed) {
     Quantity available = 0;
 
-    for (const auto& [price, level] : side) {
-        if (!crosses(incomingSide, limit, price))
+    for (std::size_t i = mask.findFirst(); i != LevelMask::npos; i = mask.findNext(i + 1)) {
+        if (!crosses(incomingSide, limit, priceOf(i)))
             break;  // no further level can cross
 
-        available += level.totalQuantity;
+        available += levels[i].totalQuantity;
 
         if (available >= needed)
             return available;
@@ -56,8 +57,12 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
         throw std::invalid_argument("addOrder: quantity must be positive");
 
     // 2. Price must be positive unless it is a Market order.
-    if (!ignoresPrice(order.type) && order.price <= 0)
-        throw std::invalid_argument("addOrder: price must be positive");
+    if (!ignoresPrice(order.type)) {
+        if (order.price <= 0)
+            throw std::invalid_argument("addOrder: price must be positive");
+        if (!priceInRange(order.price))
+            throw std::invalid_argument("addOrder: price outside the book's range");
+    }
 
     // 3. Order ID must not already exist.
     if (contains(order.id))
@@ -68,8 +73,10 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
     if (order.type == OrderType::FOK) {
         const Quantity available =
             (order.side == Side::Buy)
-                ? availableQuantity(asks_, order.side, order.price, order.quantity)
-                : availableQuantity(bids_, order.side, order.price, order.quantity);
+                ? availableQuantity(askLevels_, askMask_, askPrice, order.side,
+                                    order.price, order.quantity)
+                : availableQuantity(bidLevels_, bidMask_, bidPrice, order.side,
+                                    order.price, order.quantity);
 
         if (available < order.quantity)
             return {};  // killed
@@ -81,27 +88,32 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
     if (order.side == Side::Buy) {
         // If this order will cross at all, it may produce several trades.
         // Reserving once avoids the vector growing 1, 2, 4, 8 during a sweep.
-        if (!asks_.empty() &&
-            (ignoresPrice(order.type) || crosses(order.side, order.price, asks_.begin()->first))) {
-            trades.reserve(8);
+        {
+            const std::size_t best = askMask_.findFirst();
+            if (best != LevelMask::npos &&
+                (ignoresPrice(order.type) || crosses(order.side, order.price, askPrice(best)))) {
+                trades.reserve(8);
+            }
         }
 
         // Walk the asks from best (lowest) outward, trading while we can.
-        while (remaining > 0 && !asks_.empty()) {
-            auto it = asks_.begin();
-
-            if (!ignoresPrice(order.type) && !crosses(order.side, order.price, it->first))
+        // The lowest occupied index IS the best ask, by construction.
+        while (remaining > 0) {
+            const std::size_t i = askMask_.findFirst();
+            if (i == LevelMask::npos)
                 break;
 
-            Level& level = it->second;
-            const Price tradePrice = it->first;
+            const Price tradePrice = askPrice(i);
+
+            if (!ignoresPrice(order.type) && !crosses(order.side, order.price, tradePrice))
+                break;
+
+            Level& level = askLevels_[i];
 
             // Fill order by order within this level, front first (time priority).
             while (remaining > 0 && !level.queue.empty()) {
-                // The head of the queue is the oldest order at this price.
                 const NodePool::Index frontIdx = level.queue.head;
                 auto& front = pool_[frontIdx];
-                // Read the id out before any chance of the node being freed.
                 const OrderId frontId = front.id;
 
                 Quantity qty = std::min(remaining, front.quantity);
@@ -118,25 +130,34 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
                 }
             }
 
-            if (level.queue.empty())
-                asks_.erase(it);
+            if (level.queue.empty()) {
+                // The slot stays in the array, so it has to be reset by hand.
+                level.totalQuantity = 0;
+                askMask_.clear(i);
+            }
         }
 
     } else {
-        if (!bids_.empty() &&
-            (ignoresPrice(order.type) || crosses(order.side, order.price, bids_.begin()->first))) {
-            trades.reserve(8);
+        {
+            const std::size_t best = bidMask_.findFirst();
+            if (best != LevelMask::npos &&
+                (ignoresPrice(order.type) || crosses(order.side, order.price, bidPrice(best)))) {
+                trades.reserve(8);
+            }
         }
 
-        // Sell: match against bids (highest price first).
-        while (remaining > 0 && !bids_.empty()) {
-            auto it = bids_.begin();
-
-            if (!ignoresPrice(order.type) && !crosses(order.side, order.price, it->first))
+        // Sell: match against bids (highest price first, lowest index first).
+        while (remaining > 0) {
+            const std::size_t i = bidMask_.findFirst();
+            if (i == LevelMask::npos)
                 break;
 
-            Level& level = it->second;
-            const Price tradePrice = it->first;
+            const Price tradePrice = bidPrice(i);
+
+            if (!ignoresPrice(order.type) && !crosses(order.side, order.price, tradePrice))
+                break;
+
+            Level& level = bidLevels_[i];
 
             while (remaining > 0 && !level.queue.empty()) {
                 const NodePool::Index frontIdx = level.queue.head;
@@ -158,23 +179,29 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
                 }
             }
 
-            if (level.queue.empty())
-                bids_.erase(it);
+            if (level.queue.empty()) {
+                level.totalQuantity = 0;
+                bidMask_.clear(i);
+            }
         }
     }
 
     // Whatever didn't trade rests in the book.
     if (remaining > 0 && restsRemainder(order.type)) {
         if (order.side == Side::Buy) {
-            Level& level = bids_[order.price];
+            const std::size_t i = bidIndex(order.price);
+            Level& level = bidLevels_[i];
             const auto pos = level.queue.pushBack(pool_, order.id, remaining);
             index_[order.id] = {order.side, order.price, pos};
             level.totalQuantity += remaining;
+            bidMask_.set(i);
         } else {
-            Level& level = asks_[order.price];
+            const std::size_t i = askIndex(order.price);
+            Level& level = askLevels_[i];
             const auto pos = level.queue.pushBack(pool_, order.id, remaining);
             index_[order.id] = {order.side, order.price, pos};
             level.totalQuantity += remaining;
+            askMask_.set(i);
         }
     }
 
@@ -187,34 +214,27 @@ bool OrderBook::cancelOrder(OrderId id) {
 
     const OrderLocation& loc = indexIt->second;
 
-    // Pick the map this order lives in, then find its price level.
-    if (loc.side == Side::Buy) {
-        auto levelIt = bids_.find(loc.price);
-        Level& level = levelIt->second;
+    // Pick the side this order lives on, then index straight to its level.
+    const std::size_t i =
+        (loc.side == Side::Buy) ? bidIndex(loc.price) : askIndex(loc.price);
+    Level& level = (loc.side == Side::Buy) ? bidLevels_[i] : askLevels_[i];
 
-        // 1. Subtract the order's remaining quantity
-        level.totalQuantity -= pool_[loc.position].quantity;
+    // 1. Subtract the order's remaining quantity
+    level.totalQuantity -= pool_[loc.position].quantity;
 
-        // 2. Unlink the order using its stored pool index, and free the slot
-        level.queue.unlink(pool_, loc.position);
+    // 2. Unlink the order using its stored pool index, and free the slot
+    level.queue.unlink(pool_, loc.position);
 
-        // 3. Remove the price level if its queue is empty
-        if (level.queue.empty())
-            bids_.erase(levelIt);
-
-    } else {
-        auto levelIt = asks_.find(loc.price);
-        Level& level = levelIt->second;
-
-        // 1. Subtract the order's remaining quantity
-        level.totalQuantity -= pool_[loc.position].quantity;
-
-        // 2. Unlink the order using its stored pool index, and free the slot
-        level.queue.unlink(pool_, loc.position);
-
-        // 3. Remove the price level if its queue is empty
-        if (level.queue.empty())
-            asks_.erase(levelIt);
+    // 3. Mark the price level empty if that was its last order. The slot is
+    //    not destroyed, so the running total has to be cleared explicitly or
+    //    the next order at this price would inherit it.
+    if (level.queue.empty()) {
+        level.totalQuantity = 0;
+        if (loc.side == Side::Buy) {
+            bidMask_.clear(i);
+        } else {
+            askMask_.clear(i);
+        }
     }
 
     // Remove the order from the index
@@ -232,6 +252,8 @@ std::vector<Trade> OrderBook::modifyOrder(OrderId id, Price newPrice, Quantity n
     const Side side = indexIt->second.side;
     if (newPrice <= 0)
         throw std::invalid_argument("modifyOrder: price must be positive");
+    if (!priceInRange(newPrice))
+        throw std::invalid_argument("modifyOrder: price outside the book's range");
     // Cancel the existing order
     cancelOrder(id);
 
@@ -246,16 +268,19 @@ std::vector<Trade> OrderBook::modifyOrder(OrderId id, Price newPrice, Quantity n
     return addOrder(newOrder);
 }
 std::optional<Price> OrderBook::bestBid() const {
-    if (bids_.empty())
+    // Lowest occupied index is the HIGHEST bid price: that is what the bid
+    // index mapping is for.
+    const std::size_t i = bidMask_.findFirst();
+    if (i == LevelMask::npos)
         return std::nullopt;
-    // begin() is the highest bid, thanks to std::greater. ->first is the key (the price).
-    return bids_.begin()->first;
+    return bidPrice(i);
 }
 
 std::optional<Price> OrderBook::bestAsk() const {
-    if (asks_.empty())
+    const std::size_t i = askMask_.findFirst();
+    if (i == LevelMask::npos)
         return std::nullopt;
-    return asks_.begin()->first;
+    return askPrice(i);
 }
 
 std::optional<Price> OrderBook::spread() const {
@@ -299,12 +324,12 @@ void OrderBook::reserve(std::size_t expectedOrders) {
 }
 std::vector<DepthLevel> OrderBook::bids(std::size_t depth) const {
     std::vector<DepthLevel> out;
-    out.reserve(std::min(depth, bids_.size()));
+    out.reserve(depth);
 
-    for (const auto& [price, level] : bids_) {
-        if (out.size() >= depth)
-            break;
-        out.push_back({price, level.totalQuantity});
+    for (std::size_t i = bidMask_.findFirst();
+         i != LevelMask::npos && out.size() < depth;
+         i = bidMask_.findNext(i + 1)) {
+        out.push_back({bidPrice(i), bidLevels_[i].totalQuantity});
     }
 
     return out;
@@ -312,12 +337,12 @@ std::vector<DepthLevel> OrderBook::bids(std::size_t depth) const {
 
 std::vector<DepthLevel> OrderBook::asks(std::size_t depth) const {
     std::vector<DepthLevel> out;
-    out.reserve(std::min(depth, asks_.size()));
+    out.reserve(depth);
 
-    for (const auto& [price, level] : asks_) {
-        if (out.size() >= depth)
-            break;
-        out.push_back({price, level.totalQuantity});
+    for (std::size_t i = askMask_.findFirst();
+         i != LevelMask::npos && out.size() < depth;
+         i = askMask_.findNext(i + 1)) {
+        out.push_back({askPrice(i), askLevels_[i].totalQuantity});
     }
 
     return out;

@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "orderbook/level_mask.hpp"
 #include "orderbook/node_pool.hpp"
 #include "orderbook/types.hpp"
 
@@ -29,6 +30,11 @@ struct Level {
     // order index below store a position and cancel without searching the
     // queue -- the same guarantee std::list gave, at a quarter the pointer
     // chasing and half the link width (two uint32_t, not two pointers).
+    //
+    // Levels live in a flat array, one slot per price, so an empty Level is a
+    // real object rather than an absent map entry. It must therefore be reset
+    // when its last order leaves, or a stale totalQuantity would be inherited
+    // by the next order to arrive at that price.
     NodeList queue;
     Quantity totalQuantity = 0;  // used by FOK's availability check and by bids()/asks()
 };
@@ -53,6 +59,18 @@ struct DepthLevel {
 
 class OrderBook {
 public:
+    // Prices are a bounded range of integer ticks, so a price can index an
+    // array directly instead of being looked up in a tree. Orders outside the
+    // range are rejected by the same validation path that rejects a
+    // non-positive price. Real venues impose price bands for their own
+    // reasons; this is the same restriction, made explicit.
+    static constexpr Price kMinPrice = 1;
+    static constexpr Price kMaxPrice = 200000;
+    static constexpr std::size_t kLevelCount =
+        static_cast<std::size_t>(kMaxPrice - kMinPrice + 1);
+
+    static bool priceInRange(Price p) { return p >= kMinPrice && p <= kMaxPrice; }
+
     // Matches `order` against the book, returns the trades it caused,
     // and rests whatever is left over.
     std::vector<Trade> addOrder(const Order& order);
@@ -87,14 +105,36 @@ public:
     std::vector<DepthLevel> asks(std::size_t depth) const;
 
 private:
-    // std::map keeps its keys sorted, so begin() is always the front of the book.
-    // Bids: std::greater means the HIGHEST price sorts first — the best bid.
-    std::map<Price, Level, std::greater<Price>> bids_;
-    // Asks: std::less (ascending) means the LOWEST price sorts first — the best ask.
-    std::map<Price, Level, std::less<Price>> asks_;
+    // The index mappings are the array equivalent of the old map comparators.
+    // Bids count DOWN from the top of the range and asks count UP from the
+    // bottom, so on both sides the best price is the LOWEST occupied index —
+    // exactly what std::greater and std::less bought when these were maps, and
+    // for the same reason: the matching loop never has to know which side it
+    // is working on.
+    static std::size_t bidIndex(Price p) {
+        return static_cast<std::size_t>(kMaxPrice - p);
+    }
+    static std::size_t askIndex(Price p) {
+        return static_cast<std::size_t>(p - kMinPrice);
+    }
+    static Price bidPrice(std::size_t i) {
+        return kMaxPrice - static_cast<Price>(i);
+    }
+    static Price askPrice(std::size_t i) {
+        return kMinPrice + static_cast<Price>(i);
+    }
+
+    // One slot per price on each side. Most are empty most of the time; the
+    // masks are what stop that costing anything.
+    std::vector<Level> bidLevels_ = std::vector<Level>(kLevelCount);
+    std::vector<Level> askLevels_ = std::vector<Level>(kLevelCount);
+
+    // Which slots are occupied. findFirst() is the best price, in three loads.
+    LevelMask bidMask_{kLevelCount};
+    LevelMask askMask_{kLevelCount};
+
     std::unordered_map<OrderId, OrderLocation> index_;
-    // One arena behind every level on both sides. Declared last so it outlives
-    // nothing that matters: the maps hold indices into it, not references.
+    // One arena behind every level on both sides.
     NodePool pool_;
 };
 
