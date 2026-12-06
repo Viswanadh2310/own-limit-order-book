@@ -2,12 +2,10 @@
 
 ![CI](https://github.com/Viswanadh2310/own-limit-order-book/actions/workflows/ci.yml/badge.svg)
 
-<!-- ===== YOUR TURN (1): one or two sentences =====
-     What this is, what language/standard, and the single most interesting
-     thing about it. Someone should know in five seconds whether to keep
-     reading. Something like: a single-threaded limit order book and matching
-     engine in C++20, checked against an independently written brute-force
-     engine across 60,000 random operations. Say it in your own words. -->
+A single-threaded limit order book and matching engine in C++20, written from
+scratch: price-time priority matching, four order types, and cancel by order id
+without searching the book. Every trade it produces is checked against an
+independently written brute-force engine across 60,000 random operations.
 
 ## Features
 
@@ -37,7 +35,7 @@ automatically by CMake.
 ```bash
 cmake -S . -B build -G Ninja
 cmake --build build
-./build/unit_tests          # 73 tests
+./build/unit_tests          # 91 tests
 ```
 
 The command-line tool:
@@ -67,7 +65,7 @@ python analysis/plot_sim.py
 ```
 
 A sanitizer build. Note this does not link on MSYS2, where the asan and ubsan
-runtimes are not packaged; CI runs it on Linux, where all 73 tests pass clean
+runtimes are not packaged; CI runs it on Linux, where all 91 tests pass clean
 under both sanitizers:
 
 ```bash
@@ -128,9 +126,10 @@ remaining 30, because market orders never rest.
 | `include/orderbook/` | Public headers — the contract |
 | `include/orderbook/types.hpp` | `OrderId`, `Price`, `Quantity`, `Side`, `OrderType`, `Order`, `Trade` |
 | `include/orderbook/order_book.hpp` | `OrderBook` — one symbol, the matching algorithm |
+| `include/orderbook/node_pool.hpp` | `NodePool` and `NodeList` — the contiguous arena the level queues live in |
 | `include/orderbook/matching_engine.hpp` | `MatchingEngine` — many symbols, ids, execution reports |
 | `src/` | Implementations, plus `main.cpp` for the CLI |
-| `tests/` | 73 GoogleTest cases, the brute-force reference engine, the differential test |
+| `tests/` | 91 GoogleTest cases, the brute-force reference engine, the differential test |
 | `bench/` | Latency benchmark |
 | `sim/` | Market simulation |
 | `analysis/` | Python plotting scripts |
@@ -150,21 +149,46 @@ draws it; `build/` is disposable.
 |---|---|---|
 | `std::map<Price, Level, std::greater<>>` (bids) | price → level, highest first | Sorted, so `begin()` is the best bid. O(log P) to find a level, O(1) for the best. |
 | `std::map<Price, Level, std::less<>>` (asks) | price → level, lowest first | Same, so `begin()` is the best ask. Matching code is identical on both sides. |
-| `std::list<RestingOrder>` inside each level | the FIFO queue at one price | `push_back` to join, `pop_front` to fill, `erase(it)` O(1) from anywhere. |
+| `NodeList` inside each level | the FIFO queue at one price | Two 32-bit indices, not a container. Append to join, unlink the head to fill, unlink anywhere in O(1). |
+| `NodePool` — one `std::vector<Node>` per book | every resting order on both sides | One contiguous arena instead of a heap allocation per order. Freed slots go on a free list and are reused, so indices stay valid forever. |
 | `Level::totalQuantity` | running sum of the queue | FOK's availability check and the depth queries read one number instead of walking the queue. |
-| `std::unordered_map<OrderId, OrderLocation>` | id → {side, price, list iterator} | O(1) lookup. Cancel reaches the order directly instead of searching its level. |
+| `std::unordered_map<OrderId, OrderLocation>` | id → {side, price, pool index} | O(1) lookup. Cancel reaches the order directly instead of searching its level. |
 
 The comparator is the trick: because bids sort descending and asks ascending,
 `begin()` means "most aggressive resting order" on both sides, so the matching
 loop does not need to know which side it is on.
 
-<!-- ===== YOUR TURN (2): why a list and not a deque? =====
-     Two or three sentences. The key fact is that the index stores an iterator
-     into the queue, and list iterators stay valid when other elements are
-     added or removed while deque iterators do not. Mention the cost you
-     measured: cancels are your slowest operation, and the histogram shows the
-     whole distribution shifted right, consistent with cache misses jumping to
-     scattered heap nodes. -->
+### Why an arena, and not a container
+
+The queue at a price level went through three designs, and the reasons are
+worth keeping.
+
+`std::deque` was rejected first. The order index stores a *position* so that a
+cancel can reach an order without searching its level, and deque iterators are
+invalidated by pushes and pops at either end — which is exactly what a busy
+price level does all day. `std::list` was chosen instead: its iterators stay
+valid no matter what happens to the rest of the queue.
+
+Then the benchmark contradicted the choice. Cancels measured five times slower
+than adds, the opposite of the prediction, and the histogram showed the entire
+cancel distribution shifted right rather than a few slow outliers dragging the
+mean. Every cancel was paying. That is the signature of cache misses, not of
+algorithmic cost: a cancel reaches a randomly chosen order among 10,000+
+separately allocated list nodes, while an add appends to a tail the cache
+touched moments ago.
+
+So the list was replaced by an intrusive queue over one contiguous arena
+(`include/orderbook/node_pool.hpp`). Each `Level` holds two 32-bit indices
+instead of a container; every level's nodes live together in one
+`std::vector`, and freed slots are reused from a free list. `OrderLocation`
+stores a `uint32_t` rather than an iterator — half the width of a pointer, and
+self-consistent if an `OrderBook` is ever copied, which a stored list iterator
+was not.
+
+Measured at **1.17x throughput**, with cancel p50 falling from 0.30 to 0.20 µs,
+over nine interleaved paired rounds against the tagged `v1.0` build. The
+prediction that cancels would gain most, and that add medians would not move at
+all, both held. See Finding 4 in `benchmarks.md`.
 
 ### Complexity
 
@@ -184,28 +208,45 @@ No operation is O(number of orders). Nothing ever scans the book.
 
 ### Why integer ticks
 
-<!-- ===== YOUR TURN (3): three or four sentences =====
-     The 0.1 + 0.2 = 0.30000000000000004 problem, and specifically what breaks
-     in an order book: two "equal" prices that compare unequal mean a buyer and
-     seller who should trade don't, and the same price can end up as two
-     different levels. Say why signed int64 for Price and unsigned for
-     Quantity. -->
+Binary floating point cannot represent most decimal fractions exactly:
+`0.1 + 0.2` gives `0.30000000000000004`. In an order book that is not a
+rounding annoyance, it is a correctness failure with two distinct symptoms. A
+buyer at "101.00" and a seller at "101.00" whose values differ in the last bit
+compare unequal, so two orders that should trade never do. And `std::map` keyed
+on a double would file those two values as *separate price levels*, splitting
+one queue into two and silently destroying time priority between them.
+
+So prices are integer counts of ticks throughout: `10100` means 101.00, and no
+floating point appears anywhere in the engine. `Price` is `std::int64_t` —
+signed, because spreads and mid-price arithmetic are done in the same type and
+a spread is legitimately negative in a crossed book. `Quantity` is
+`std::uint64_t` — unsigned, because a negative quantity is meaningless and the
+type should say so rather than relying on a check.
 
 ### Why trades happen at the resting order's price
 
-<!-- ===== YOUR TURN (4): three or four sentences =====
-     You reasoned this out on Day 1. The resting order advertised its price to
-     the whole market and was there first; the incoming order accepted those
-     terms. Its own limit is a ceiling, not an offer. Say what would break if
-     the aggressor's price were used instead — nobody would safely post a
-     resting order, so the book would thin out and spreads would widen. -->
+The resting order was there first and advertised its terms to the entire
+market; the incoming order arrived and accepted them. The aggressor's limit
+price is a *ceiling on what it is willing to pay*, not an offer of what it will
+pay — a buyer willing to go up to 102 who finds someone selling at 101 pays
+101, and keeps the difference.
+
+If the aggressor's price were used instead, posting a resting order would
+become unsafe: an order sitting at 101 could be filled at whatever price an
+incoming order happened to name, so the rational move would be never to post
+one. Liquidity would drain out of the book, depth would collapse and spreads
+would widen. Price-time priority rewards whoever commits to a price first, and
+executing at the resting price is how that reward actually gets paid.
 
 ### Why modify loses time priority
 
-<!-- ===== YOUR TURN (5): two or three sentences =====
-     It is implemented as cancel-then-re-add, so the order joins the back of
-     the queue at its new price. Say why that is fair, and that it is what real
-     exchanges do. -->
+A modify is implemented as cancel-then-re-add, so the order joins the *back*
+of the queue at its new price. That is the intended behaviour, not a shortcut
+in the implementation. Time priority is earned by committing to a price and
+waiting for the market to come to you; if an order could change its price while
+keeping its place at the front of the queue, it would hold the best position in
+the book without ever committing to anything. Real exchanges work the same way
+— a price change always forfeits queue position.
 
 ## Testing
 

@@ -287,6 +287,97 @@ hardware would not be supportable by measurement.
 
 ---
 
+## Finding 4: a contiguous node pool for the level queues (6 Dec 2026)
+
+**Change.** `std::list<RestingOrder>` inside each `Level` replaced by an
+intrusive queue over one shared arena (`include/orderbook/node_pool.hpp`):
+a `std::vector<Node>` where `prev`/`next` are 32-bit indices, with freed slots
+kept on a free list and reused. `OrderLocation::position` becomes a
+`NodePool::Index` instead of a list iterator. `OrderBook::reserve` now sizes
+the arena as well as the id index.
+
+**Hypothesis (written on 3 Dec, before the code existed).** Finding 3's
+locality argument predicted this exactly: *"a contiguous node pool should help
+cancels substantially and adds not at all. Adds are already at the clock floor,
+so the pool experiment can only be measured on cancels — which is where the
+hypothesis says the gain is."*
+
+**Method.** The `std::list` baseline is tag `v1.0`, built in its own tree via
+`git worktree add ../lob-baseline v1.0`, same compiler and flags. Nine paired
+rounds, alternating pool/baseline, in one session. Best-of-N per configuration.
+
+Both binaries printed `sink = 436039` on all eighteen runs, confirming they
+performed byte-identical work.
+
+### Results: nine interleaved rounds
+
+| Round | node pool | baseline v1.0 | ratio |
+|---|---|---|---|
+| 1 | 4,240,769 | 3,708,855 | 1.14x |
+| 2 | 4,212,674 | 3,399,668 | 1.24x |
+| 3 | 3,868,135 | 3,635,030 | 1.06x |
+| 4 | 4,599,998 | 3,828,324 | 1.20x |
+| 5 | 4,568,407 | 4,018,261 | 1.14x |
+| 6 | 4,685,225 | 3,968,556 | 1.18x |
+| 7 | 4,601,736 | 3,887,292 | 1.18x |
+| 8 | 4,547,422 | 3,622,957 | 1.26x |
+| 9 | 3,314,742 | 2,809,885 | 1.18x |
+
+**The pool wins 9 of 9.** That is the difference from Finding 3, where the
+winner alternated and the honest conclusion was "no effect". Under a null
+hypothesis of no difference, winning all nine paired rounds has probability
+(1/2)^9, about 0.2%.
+
+Round 9 is the clearest demonstration of why interleaving works: both
+configurations collapsed together (4.69M -> 3.31M and 3.97M -> 2.81M) and the
+ratio did not move. Drift of that size would have destroyed an all-of-A-then-
+all-of-B comparison, which is precisely what happened in Finding 3.
+
+### Best-of-nine
+
+| Measure | baseline | node pool | change |
+|---|---|---|---|
+| throughput | 4,018,261/sec | 4,685,225/sec | **1.17x** |
+| cancel p50 | 0.30 us | 0.20 us | **1.5x lower** |
+| cancel mean | 0.32 us | 0.28 us | 1.14x lower |
+| passive add mean | 0.14 us | 0.11 us | 1.27x lower |
+| passive add p50 | 0.10 us | 0.10 us | unchanged (clock floor) |
+
+**Results against the prediction.** Cancels improved most, as predicted, and by
+the largest margin of any measure: p50 fell from 0.30 to 0.20 us. Add p50 did
+not move, also as predicted - it sits at the timer's resolution and no change
+to the code can move it.
+
+**One result was not predicted:** passive add *mean* improved 1.27x while its
+median stayed put. The `max` column explains it. Baseline passive-add max
+reached 788, 1146 and 831 us across rounds; the pool's were 102, 145 and 322.
+The baseline calls `new` for every resting order and keeps paying allocator
+stalls; the pool allocates once and reuses slots thereafter. The median path
+did not get faster - the tail got shorter, which pulls the mean down. This is
+the same shape as Finding 1, where removing rehashes lowered means without
+touching medians, arrived at by a different mechanism.
+
+**A latent bug removed, not a performance result.** `OrderLocation` used to
+hold a `std::list` iterator pointing into one specific list object, so a copied
+`OrderBook` carried an index referring to the original's nodes. Nothing in the
+engine copies a book - `std::map` constructs them in place - so the bug was
+never live. An index is self-consistent under copying and the bug is now
+structurally impossible.
+
+**Caveats.**
+- 1.17x is well inside this machine's 3.8x noise floor. A single pair of runs
+  would prove nothing; the claim rests entirely on 9 of 9 paired rounds with
+  every per-operation statistic moving the same way.
+- These figures are comparable only to the 4,018,261/sec baseline measured in
+  the same session. They are NOT comparable to the 2,783,286/sec recorded on
+  3 Dec, by the rule adopted in Finding 3.
+- 91 tests pass on the new implementation, including the differential test
+  against the brute-force reference engine over 60,000 operations, so the
+  speedup is not bought with a behaviour change.
+- The goal of 6M ops/sec was not reached. Best observed is 4.69M.
+
+---
+
 ## Limitations
 - Single run per workload for the 3 Dec numbers. Run-to-run variation on this
   CPU reached 2.6x across days, so only same-session before/after comparisons
@@ -295,3 +386,6 @@ hardware would not be supportable by measurement.
 - p50 for adds is at the timer's resolution and cannot be improved upon
   without a cycle-counter timer.
 - No modify workload.
+- Finding 4's ratio is a within-session comparison of two builds. It says the
+  pool is faster than the list on this workload and this machine; it does not
+  support any absolute ops/sec claim.
