@@ -141,6 +141,86 @@ might not. The reserve size of 8 is tuned to this synthetic workload, where
 each aggressor sweeps about five resting orders.
 
 ---
+## Finding 3: link-time optimisation — no measurable effect, and a broken method (6 Dec 2026)
+
+**Change.** `INTERPROCEDURAL_OPTIMIZATION` on the `orderbook` library and the
+benchmark, via a `LOB_LTO` CMake option.
+
+**Hypothesis (written before measuring).** `addOrder` is compiled into a static
+library, so the benchmark calls it across a translation-unit boundary and GCC
+cannot inline it or optimise through it. LTO removes that boundary. Expected a
+modest gain on the median path (1.0x-1.15x) and no change to the tail, since
+the tail is allocation rather than code.
+
+### First attempt, and why it was wrong
+
+Measured five runs without LTO, then five runs with it, in that order:
+
+| | median ops/sec |
+|---|---|
+| no LTO | 3,160,973 |
+| LTO | 2,068,494 |
+
+That reads as LTO being 35% slower, with every percentile worse too. The
+ranges did not overlap, so it looked conclusive.
+
+It was not. Ten minutes later the **same LTO binary** measured 1,691,421 —
+20% slower again with no change at all. The machine was drifting, and
+measuring all of A then all of B cannot separate a real effect from a
+monotonic drift: any downward trend looks exactly like "B is slower".
+
+### Second attempt: interleaved
+
+Rebuilt both configurations into separate trees and alternated them, so drift
+hits both equally and cancels out of the ratio:
+
+| Round | no LTO | LTO | winner |
+|---|---|---|---|
+| 1 | 1,580,053 | 950,791 | no LTO, 1.66x |
+| 2 | 1,426,918 | 1,908,297 | LTO, 1.34x |
+| 3 | 2,065,913 | 2,043,986 | tie, 1.01x |
+
+**The winner alternates**, which is on its own enough to rule out a consistent
+difference. Taking the best of three for each configuration — the run least
+contaminated by interference, since interference only ever makes a run slower:
+
+```
+no LTO  best:  2,065,913
+LTO     best:  2,043,986     →  1.01x
+```
+
+**Conclusion: LTO has no measurable effect on this workload.** The change was
+reverted and the option removed.
+
+### The more important result: this machine's noise floor
+
+Every measurement from the session, in order:
+
+```
+3.56  2.92  3.01  3.16  3.62      no LTO
+1.99  2.10  2.07  1.97  2.18      LTO
+1.69                              LTO, 10 minutes later
+1.58  0.95  1.43  1.91  2.07  2.04  alternating
+```
+
+Identical workload, identical seed, **0.95M to 3.62M ops/sec — a factor of
+3.8 — within twenty-five minutes.** The drift is not even monotonic: it fell,
+then recovered during the interleaved block. The cause is the i5-1334U's
+performance/efficiency cores, turbo behaviour and thermal state, plus
+background load, none of which can be pinned or disabled from this setup.
+
+**Consequence for any future optimisation.** The remaining candidates (a node
+pool for the level queues, an id-indexed array for the order index) are worth
+roughly 1.2x-1.4x each on comparable hardware. That is smaller than this
+machine's run-to-run variation, so neither could be validated here. They
+remain worth doing for the design, but any speedup claimed from them on this
+hardware would not be supportable by measurement.
+
+**Method rules adopted as a result:**
+- Never compare all-of-A then all-of-B. Interleave.
+- Prefer best-of-N over median-of-N when comparing builds: interference is
+  one-sided, so the fastest run is the closest estimate of true speed.
+- Absolute figures from different sessions are not comparable at all.
 
 # Current workload (3 Dec 2026)
 
@@ -155,8 +235,7 @@ reproduced against these numbers.
 Results are written to `results/bench_summary.csv` (the percentile table) and
 `results/latency_hist.csv` (counts per doubling latency bucket, in nanoseconds).
 
-## Baseline — std::map levels, std::list queues, unordered_map index
-
+## Baseline on the realistic workload.
 | Operation | n | mean | p50 | p90 | p99 | p99.9 | max |
 |---|---|---|---|---|---|---|---|
 | passive add | 600,635 | 0.18 | ≤0.10 | 0.30 | 0.60 | 1.80 | 757.50 |
