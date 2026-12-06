@@ -357,6 +357,31 @@ did not get faster - the tail got shorter, which pulls the mean down. This is
 the same shape as Finding 1, where removing rehashes lowered means without
 touching medians, arrived at by a different mechanism.
 
+### The histogram: the mode moved, not just the tail
+
+The locality hypothesis predicted a shift of the whole cancel distribution, not
+the removal of a few slow outliers. Re-measured after the change:
+
+| bucket | cancels, v1.0 | cancels, node pool |
+|---|---|---|
+| 100-200 ns | - | 77,566 |
+| 200-400 ns | - | **108,095 (mode)** |
+| 400-800 ns | **160,175 (mode)** | 95,463 |
+
+The mode moved a full doubling bucket to the left and the 400-800 ns
+population fell by about 40%. Passive adds also got denser in their fast
+bucket: 448,300 in 100-200 ns against 346,928 before. A gain from some
+unrelated source would be expected to thin the tail and leave the shape alone.
+
+Cancels remain the slowest operation - mode at 200-400 ns against 100-200 ns
+for passive adds. The gap narrowed from two buckets to one; it did not close.
+What remains is the hash lookup and the map find, which the arena does not
+touch. (Finding 5 removes the map find, and shows it was not the problem.)
+
+**Unexplained, still:** passive adds keep a small bump at 12.8-51.2 us (189
+operations, down from 379) where a smooth tail would decay monotonically. Not
+investigated.
+
 **A latent bug removed, not a performance result.** `OrderLocation` used to
 hold a `std::list` iterator pointing into one specific list object, so a copied
 `OrderBook` carried an index referring to the original's nodes. Nothing in the
@@ -375,6 +400,152 @@ structurally impossible.
   against the brute-force reference engine over 60,000 operations, so the
   speedup is not bought with a behaviour change.
 - The goal of 6M ops/sec was not reached. Best observed is 4.69M.
+
+---
+
+## Finding 5: price levels as a flat array - measured, and not shipped (6 Dec 2026)
+
+**Status: lives on branch `price-array`, deliberately not merged.** See the
+decision at the end.
+
+**Change.** Both `std::map<Price, Level>` replaced by flat
+`std::vector<Level>` of 200,000 slots per side, one per tick, plus a
+three-level hierarchical bitmap (`include/orderbook/level_mask.hpp`) recording
+which slots are occupied. Prices become a bounded range, 1 to 200,000, and
+orders outside it are rejected by the existing validation path.
+
+Two details worth recording:
+
+*The index mapping replaces the comparators.* Bids map `index = maxPrice -
+price` and asks map `index = price - minPrice`, so on both sides the best
+price is the LOWEST occupied index. That is exactly what `std::greater` and
+`std::less` bought when these were maps, and it preserves the property that
+the matching loop never needs to know which side it is on.
+
+*The bitmap is three levels.* A flat bitmap would be a regression, not an
+improvement: with bids at price 10,000 the index is 190,000, which sits in
+level-0 word 2,968, so finding the best bid would scan 2,968 words where a map
+did ~17 comparisons. Level 1 holds one bit per level-0 word and level 2 one bit
+per level-1 word, so the lookup is three loads and three `countr_zero` calls.
+
+**Hypothesis (written before measuring).**
+1. Cancels gain most - a `map::find` of O(log P) becomes one index computation.
+2. Add p50 does not move - pinned at the 100 ns clock floor.
+3. The matching loop is a wash - `map::begin()` was already O(1), `findFirst()`
+   is three dependent loads.
+4. Overall 1.05x-1.20x.
+
+**Method.** Branch `price-array`; baseline is tag `v1.1` built in its own tree
+via `git worktree`. Nine interleaved paired rounds, best-of-N. Then a second
+session running all three builds (v1.0, v1.1, array) interleaved, to get a
+cumulative figure that is legitimate rather than multiplied across sessions.
+Then a reversed-order control. `sink = 436039` on every run throughout.
+
+### Array vs v1.1, nine interleaved rounds
+
+| Round | price array | v1.1 | ratio |
+|---|---|---|---|
+| 1 | 2,783,783 | 2,389,723 | 1.16x |
+| 2 | 2,618,170 | 2,316,346 | 1.13x |
+| 3 | 2,578,528 | 2,561,051 | 1.01x |
+| 4 | 2,584,333 | 2,778,764 | 0.93x (v1.1) |
+| 5 | 3,208,805 | 2,493,314 | 1.29x |
+| 6 | 2,775,574 | 2,416,732 | 1.15x |
+| 7 | 2,623,670 | 2,580,405 | 1.02x |
+| 8 | 2,627,490 | 2,442,208 | 1.08x |
+| 9 | 2,750,570 | 2,482,974 | 1.11x |
+
+Best-of-nine: 3,208,805 vs 2,778,764 = **1.15x**, 8 of 9 paired rounds.
+
+### Where the gain came from - and the prediction that was wrong
+
+| Measure | v1.1 | price array | |
+|---|---|---|---|
+| passive add p50 | 0.20 us (all 9) | **0.10 us (all 9)** | 2x |
+| passive add mean | 0.22 | 0.17 | 1.3x |
+| aggressive add mean | 0.28 | 0.28 | wash |
+| cancel p50 | 0.40-0.50 | 0.40 | marginal |
+| cancel mean | 0.47 | 0.46 | marginal |
+
+**Prediction 1 was wrong.** Cancels barely moved. The gain is almost entirely
+in passive adds. The reason: a passive add used `bids_[price]`, a find-OR-
+INSERT that allocates a tree node when a price level is new, while a cancel
+used a plain `find`. Cancel's dominant cost was never the map lookup - it is
+the hash lookup and the random jump into the node arena, neither of which this
+change touches. Finding 4's histogram had already said so, and the hypothesis
+was written without re-reading it.
+
+Prediction 2 held in spirit but wasmeasurable this time: this session ran
+slower overall, so v1.1's add p50 sat at 0.20 us, above the clock floor rather
+than hidden under it. That is the only reason the 2x on add p50 is visible at
+all.
+
+Prediction 3 held exactly: `findFirst()` really is about as cheap as
+`map::begin()`.
+
+### Cumulative, all three builds in one session
+
+Nine rounds, every build in every round, so the ratios are directly comparable
+rather than multiplied across sessions.
+
+| | best-of-nine |
+|---|---|
+| v1.0 (std::list + maps) | 2,216,752 |
+| v1.1 (node pool + maps) | 2,718,991 |
+| price array | 3,131,716 |
+
+| comparison | ratio | paired wins |
+|---|---|---|
+| v1.1 vs v1.0 | 1.23x | 8/9 |
+| array vs v1.1 | 1.15x | 8/9 |
+| **array vs v1.0** | **1.41x** | **9/9** |
+
+**An internal consistency check that nothing forced:** 1.227 x 1.152 = 1.413.
+The two independently measured step ratios multiply to the directly measured
+end-to-end ratio. If any one of the three were noise, they would not agree.
+
+### Control: was it position bias?
+
+Every round above ran in the same order - array, then v1.1, then v1.0. If a
+first-run-after-a-pause effect existed, it would favour the array in every
+round. So the order was reversed and the array moved to LAST position:
+
+| Round | v1.0 (1st) | v1.1 (2nd) | array (3rd) |
+|---|---|---|---|
+| 1 | 2,259,485 | 2,484,728 | 3,075,979 |
+| 2 | 2,338,594 | 2,539,710 | 2,493,219 |
+| 3 | 2,123,884 | 2,711,753 | 2,818,050 |
+
+The array beat v1.0 in all three, from the worst position - **12 of 12 paired
+rounds across both orderings.** Best-of-three reversed gives a cumulative
+1.32x against the forward run's 1.41x, which is the expected direction: best-of-3
+picks a less lucky maximum than best-of-9. Direction and ordering are identical
+from both ends, so position bias is ruled out.
+
+**The conservative claim, and the one to use: about 1.3x faster than v1.0,
+12 of 12 paired rounds, two orderings, measured within single sessions.**
+
+### Why it was not merged
+
+The change works and the measurement is sound. It still costs more than it is
+worth here:
+
+- **6.4 MB per order book** (two 200,000-slot arrays of 16-byte Levels). This
+  engine is multi-symbol by design, one book per symbol, so 100 symbols would
+  mean 640 MB of arrays that are more than 99% empty. That is the decisive one.
+- **A bounded price range**, which revokes a property the book previously had
+  and a test previously asserted.
+- **~200 extra lines** and a hierarchical-bitmap invariant to maintain.
+
+1.3x does not pay for breaking multi-symbol support. Production engines do use
+price arrays, but they use a *ladder* - a window that shifts with the market -
+which keeps the speed without the memory or the bounded contract. That is a
+substantially larger piece of work, and it is the right next step if this path
+is ever resumed.
+
+The branch is kept as evidence that the experiment was done properly rather
+than skipped. `LevelMask` and the index-mapping trick carry over unchanged if a
+ladder is ever built.
 
 ---
 

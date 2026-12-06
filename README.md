@@ -252,11 +252,14 @@ the book without ever committing to anything. Real exchanges work the same way
 
 Four layers, each catching what the others cannot.
 
-**1. 73 unit tests** (`tests/test_order_book.cpp`, `tests/test_matching_engine.cpp`).
+**1. 91 unit tests** (`tests/test_order_book.cpp`, `tests/test_matching_engine.cpp`, `tests/test_node_pool.cpp`).
 Each isolates one rule, so a failure names the rule that broke: exact fills,
 partial fills on both sides, multi-level sweeps, time priority within a level,
 every order type, cancel and modify edge cases, validation, and the five
-execution-report statuses.
+execution-report statuses. Eighteen of them cover the node arena on its own —
+slot reuse, free-list ordering, unlinking from the head, tail, middle and
+single-element cases, and 1,950 rounds of churn on one queue checking that
+arrival order survives and the arena never grows past its high-water mark.
 
 **2. A brute-force reference engine and a differential test**
 (`tests/reference_book.hpp`, `tests/test_differential.cpp`). The reference keeps
@@ -272,7 +275,7 @@ every single one that the book is never crossed — a bid at or above an ask
 would mean two orders that should have matched are both still resting.
 
 **4. Sanitizers in CI.** A second CI job builds with AddressSanitizer and
-UndefinedBehaviorSanitizer and runs all 73 tests. This catches memory errors
+UndefinedBehaviorSanitizer and runs all 91 tests. This catches memory errors
 the tests cannot see. It runs on Linux because the sanitizer runtimes are not
 packaged for MSYS2.
 
@@ -289,36 +292,57 @@ adds, 10% aggressive adds, 30% cancels, each timed individually.
 
 | Operation | n | mean | p50 | p90 | p99 | p99.9 | max |
 |---|---|---|---|---|---|---|---|
-| passive add | 600,635 | 0.18 | ≤0.10 | 0.30 | 0.60 | 1.80 | 757.5 |
-| aggressive add | 99,532 | 0.23 | ≤0.10 | 0.40 | 1.20 | 2.60 | 459.9 |
-| cancel | 299,833 | 0.51 | 0.50 | 0.80 | 1.40 | 4.70 | 384.7 |
+| passive add | 600,635 | 0.11 | ≤0.10 | 0.20 | 0.20 | 0.50 | 144.8 |
+| aggressive add | 99,532 | 0.14 | ≤0.10 | 0.20 | 0.60 | 1.10 | 58.7 |
+| cancel | 299,833 | 0.28 | 0.20 | 0.50 | 0.80 | 2.20 | 753.4 |
 
-Microseconds. **About 2.8M operations/sec** (roughly 1.95M orders/sec, the rest
-being cancels) for the run that produced these figures; re-measured a few days
-later at 3.16M with identical code.
+Microseconds. **About 4.7M operations/sec** for this run — the fastest of nine
+in one session. Treat that absolute number with suspicion and the comparison
+below with rather more confidence; the reason is two paragraphs down.
 
 ![Latency distribution](results/latency_hist.png)
 ![Latency percentiles](results/latency_percentiles.png)
 
 **p50 for both add types is at the measurement floor.** Windows `steady_clock`
 ticks about every 100 ns, so 0.10 means "at or below one tick", not "100 ns".
+No change to the add path can be measured with this timer.
 
-**Cancels are the slowest operation, and that was not predicted.** A cancel is
-one hash lookup, one map find and an O(1) list erase; an add does a map insert,
-a list insert and a hash insert. Cancels should have been faster. The histogram
-shows why it is not a few slow outliers: the whole cancel distribution is
-shifted right, peaking at 400-800 ns against 100-200 ns for passive adds. Every
-cancel pays. The likely cause is locality — a cancel jumps to a randomly chosen
-order among 10,000+ separately allocated list nodes, the worst case for a
-linked list.
+**Cancels were the slowest operation, and that was not predicted.** A cancel is
+one hash lookup, one map find and an O(1) unlink; an add does a map insert, a
+queue append and a hash insert. Cancels should have been faster. The histogram
+showed it was not a few slow outliers: the whole cancel distribution was
+shifted right, so every cancel was paying. The cause was locality — a cancel
+jumps to a randomly chosen order, and under the original `std::list` those were
+10,000+ separately allocated heap nodes.
+
+**That diagnosis was then acted on and the prediction held.** Replacing the
+per-order list nodes with one contiguous arena gave, best-of-nine against the
+tagged `v1.0` build:
+
+| Measure | `std::list` (v1.0) | node pool | change |
+|---|---|---|---|
+| throughput | 4,018,261/sec | 4,685,225/sec | **1.17x** |
+| cancel p50 | 0.30 µs | 0.20 µs | **1.5x lower** |
+| cancel mean | 0.32 µs | 0.28 µs | 1.14x lower |
+| passive add mean | 0.14 µs | 0.11 µs | 1.27x lower |
+| passive add p50 | 0.10 µs | 0.10 µs | unchanged |
+
+Cancels gained most and add medians did not move, both as predicted. Add
+*means* improved, which was not predicted — the tail shortened rather than the
+median, because the arena stops paying per-order allocator stalls.
 
 **Absolute numbers on this machine are not reliable.** The same binary and seed
 measured between 0.95M and 3.62M ops/sec within twenty-five minutes — a factor
 of 3.8 — because of the hybrid performance/efficiency cores, turbo behaviour
-and thermal state. Only ratios measured in the same session, with the two
-builds interleaved, mean anything. See `benchmarks.md` for the full notes,
-including an experiment where a confounded method produced a convincing but
-entirely false result.
+and thermal state. The 1.17x above is far inside that noise floor, so it rests
+entirely on method: nine paired rounds, builds alternated so drift hits both
+equally, best-of-N per configuration, and the pool winning 9 of 9. In one round
+both configurations collapsed together and the ratio did not move, which is
+what a real effect looks like under drift.
+
+`benchmarks.md` has the full notes, including Finding 3 — an experiment where a
+confounded method produced a convincing, entirely false 35% result, and the
+rules adopted afterwards to stop it happening again.
 
 ## Market simulation
 
@@ -363,9 +387,11 @@ value rather than one-sided pressure.
   exchange-grade performance.
 - **p50 is pinned at the 100 ns clock resolution**, so improvements to the add
   path cannot be measured with this timer.
-- **Run-to-run variation reaches 3.8x** on this laptop, which is larger than
-  the remaining optimisations are worth. Any future speedup would need better
-  measurement before it could be claimed.
+- **Run-to-run variation reaches 3.8x** on this laptop, far larger than any
+  remaining optimisation is worth. The 1.17x node-pool result survives only
+  because it was measured as nine interleaved paired rounds; a single
+  before/after pair on this machine proves nothing, and no absolute ops/sec
+  figure here should be compared with one measured in another session.
 - **Sanitizers do not link on MSYS2.** They run in CI on Linux instead.
 - **The simulation has no separate liquidity-provider agent.** The three market
   makers quote at different distances from fair value, which covers the same
@@ -373,14 +399,12 @@ value rather than one-sided pressure.
 
 ## Future work
 
-- **A node pool for the level queues.** Replace `std::list` with one
-  preallocated vector of nodes linked by integer indices. The benchmark
-  predicts this helps cancels most, since it targets exactly the locality
-  problem the histogram shows. Measured at about 1.23x on comparable hardware.
-- **An id-indexed array for the order index**, replacing the hash map. Worth
-  about 1.38x elsewhere, but it needs a decision first: `OrderBook` currently
-  accepts arbitrary order ids, and an array indexed by id is only safe if ids
-  are dense.
+- **An id-indexed array for the order index**, replacing the hash map. It
+  needs a decision first: `OrderBook` currently accepts arbitrary order ids,
+  and an array indexed by id is only safe if ids are dense. Expected to be
+  worth less than the node pool was — likely small enough that nine rounds
+  would not separate it from this machine's noise, which makes better
+  measurement a prerequisite rather than a nicety.
 - **A cycle-counter timer**, to measure below the 100 ns floor.
 - **Better benchmarking** before either of the above — on this machine the
   noise exceeds the effect.
