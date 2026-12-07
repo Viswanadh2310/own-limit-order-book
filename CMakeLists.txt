@@ -57,7 +57,6 @@ add_executable(unit_tests
   tests/test_order_book.cpp
   tests/test_differential.cpp
   tests/test_matching_engine.cpp
-  tests/test_node_pool.cpp
 )
 target_link_libraries(unit_tests PRIVATE orderbook GTest::gtest_main)
 target_compile_options(unit_tests PRIVATE -Wall -Wextra -Wpedantic)
@@ -72,6 +71,17 @@ gtest_discover_tests(unit_tests)
 add_executable(bench_orderbook bench/bench_orderbook.cpp)
 target_link_libraries(bench_orderbook PRIVATE orderbook)
 target_compile_options(bench_orderbook PRIVATE -Wall -Wextra -Wpedantic)
+
+# Optional: route the benchmark's allocations through mimalloc instead of the
+# system allocator. Off by default so CI, which has no mimalloc, is unaffected.
+# Enable with: cmake -B build -DLOB_MIMALLOC=ON
+option(LOB_MIMALLOC "Link the benchmark against mimalloc" OFF)
+if(LOB_MIMALLOC)
+  find_library(MIMALLOC_LIB NAMES mimalloc REQUIRED)
+  target_sources(bench_orderbook PRIVATE bench/mi_override.cpp)
+  target_link_libraries(bench_orderbook PRIVATE ${MIMALLOC_LIB})
+  message(STATUS "Benchmark allocator: mimalloc (${MIMALLOC_LIB})")
+endif()
 
 # ---------------------------------------------------------------------------
 # Command-line tool

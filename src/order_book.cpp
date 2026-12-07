@@ -98,23 +98,19 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
 
             // Fill order by order within this level, front first (time priority).
             while (remaining > 0 && !level.queue.empty()) {
-                // The head of the queue is the oldest order at this price.
-                const NodePool::Index frontIdx = level.queue.head;
-                auto& front = pool_[frontIdx];
-                // Read the id out before any chance of the node being freed.
-                const OrderId frontId = front.id;
+                RestingOrder& front = level.queue.front();
 
                 Quantity qty = std::min(remaining, front.quantity);
 
-                trades.push_back({order.id, frontId, tradePrice, qty});
+                trades.push_back({order.id, front.id, tradePrice, qty});
 
                 remaining -= qty;
                 front.quantity -= qty;
                 level.totalQuantity -= qty;
 
                 if (front.quantity == 0) {
-                    index_.erase(frontId);
-                    level.queue.unlink(pool_, frontIdx);
+                    index_.erase(front.id);
+                    level.queue.pop_front();
                 }
             }
 
@@ -139,22 +135,20 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
             const Price tradePrice = it->first;
 
             while (remaining > 0 && !level.queue.empty()) {
-                const NodePool::Index frontIdx = level.queue.head;
-                auto& front = pool_[frontIdx];
-                const OrderId frontId = front.id;
+                RestingOrder& front = level.queue.front();
 
                 Quantity qty = std::min(remaining, front.quantity);
 
                 // Incoming order is the SELLER here, so the ids swap.
-                trades.push_back({frontId, order.id, tradePrice, qty});
+                trades.push_back({front.id, order.id, tradePrice, qty});
 
                 remaining -= qty;
                 front.quantity -= qty;
                 level.totalQuantity -= qty;
 
                 if (front.quantity == 0) {
-                    index_.erase(frontId);
-                    level.queue.unlink(pool_, frontIdx);
+                    index_.erase(front.id);
+                    level.queue.pop_front();
                 }
             }
 
@@ -167,12 +161,12 @@ std::vector<Trade> OrderBook::addOrder(const Order& order) {
     if (remaining > 0 && restsRemainder(order.type)) {
         if (order.side == Side::Buy) {
             Level& level = bids_[order.price];
-            const auto pos = level.queue.pushBack(pool_, order.id, remaining);
+            auto pos = level.queue.insert(level.queue.end(), {order.id, remaining});
             index_[order.id] = {order.side, order.price, pos};
             level.totalQuantity += remaining;
         } else {
             Level& level = asks_[order.price];
-            const auto pos = level.queue.pushBack(pool_, order.id, remaining);
+            auto pos = level.queue.insert(level.queue.end(), {order.id, remaining});
             index_[order.id] = {order.side, order.price, pos};
             level.totalQuantity += remaining;
         }
@@ -193,10 +187,10 @@ bool OrderBook::cancelOrder(OrderId id) {
         Level& level = levelIt->second;
 
         // 1. Subtract the order's remaining quantity
-        level.totalQuantity -= pool_[loc.position].quantity;
+        level.totalQuantity -= loc.position->quantity;
 
-        // 2. Unlink the order using its stored pool index, and free the slot
-        level.queue.unlink(pool_, loc.position);
+        // 2. Remove the order using its stored iterator
+        level.queue.erase(loc.position);
 
         // 3. Remove the price level if its queue is empty
         if (level.queue.empty())
@@ -207,10 +201,10 @@ bool OrderBook::cancelOrder(OrderId id) {
         Level& level = levelIt->second;
 
         // 1. Subtract the order's remaining quantity
-        level.totalQuantity -= pool_[loc.position].quantity;
+        level.totalQuantity -= loc.position->quantity;
 
-        // 2. Unlink the order using its stored pool index, and free the slot
-        level.queue.unlink(pool_, loc.position);
+        // 2. Remove the order using its stored iterator
+        level.queue.erase(loc.position);
 
         // 3. Remove the price level if its queue is empty
         if (level.queue.empty())
@@ -294,8 +288,6 @@ std::optional<Price> OrderBook::midPrice() const {
 }
 void OrderBook::reserve(std::size_t expectedOrders) {
     index_.reserve(expectedOrders);
-    // Size the arena too, so the timed path never reallocates it mid-run.
-    pool_.reserve(expectedOrders);
 }
 std::vector<DepthLevel> OrderBook::bids(std::size_t depth) const {
     std::vector<DepthLevel> out;

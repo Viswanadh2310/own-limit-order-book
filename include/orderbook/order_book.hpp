@@ -1,47 +1,39 @@
 #pragma once
 #include <cstddef>
 #include <functional>  // std::greater, std::less
+#include <list>
 #include <map>
 #include <optional>
 #include <unordered_map>
 #include <vector>
 
-#include "orderbook/node_pool.hpp"
 #include "orderbook/types.hpp"
 
 namespace ob {
 
+// One order already sitting in the book, waiting to be matched.
+// Note what is NOT here: side, price and type. Side and price are implied by
+// which map this lives in and which key it sits under, and only Limit orders
+// ever rest. Storing them twice means two things that can disagree.
+struct RestingOrder {
+    OrderId id;
+    Quantity quantity;  // remaining quantity, not the original
+};
+
 // Everything resting at a single price, in arrival order (time priority).
-//
-// A resting order is a NodePool::Node, holding only an id and a remaining
-// quantity. Note what is NOT stored per order: side, price and type. Side and
-// price are implied by which map the level lives in and which key it sits
-// under, and only Limit orders ever rest. Storing them twice means two things
-// that can disagree.
 struct Level {
-    // An intrusive FIFO queue inside the book's shared NodePool. The Level
-    // itself holds only two indices; the nodes live in one contiguous arena
-    // alongside every other level's, so a cancel reaching a randomly chosen
-    // order lands near its neighbours in memory instead of on a separately
-    // allocated heap node.
-    //
-    // Indices stay valid across every push and unlink, which is what lets the
-    // order index below store a position and cancel without searching the
-    // queue -- the same guarantee std::list gave, at a quarter the pointer
-    // chasing and half the link width (two uint32_t, not two pointers).
-    NodeList queue;
+    // std::list: push_back() to join the queue, pop_front() to fill the head,
+    // and erase(it) in O(1) from anywhere. List iterators stay valid as other
+    // orders are added or removed, which is what lets the order index store a
+    // position and cancel without searching the queue. A deque would be more
+    // cache-friendly but invalidates iterators on push/pop at either end.
+    std::list<RestingOrder> queue;
     Quantity totalQuantity = 0;  // used by FOK's availability check and by bids()/asks()
 };
-// Where a resting order is, so a cancel can reach it in O(1).
-//
-// `position` is an index into the book's pool, not an iterator or a pointer.
-// That makes an OrderBook safely copyable: a copied book's index refers to the
-// copy's own nodes, where a copied list iterator would still point into the
-// original.
 struct OrderLocation {
     Side side;
     Price price;
-    NodePool::Index position;
+    std::list<RestingOrder>::iterator position;
 };
 // One price level as seen from outside: a price and the total quantity
 // resting there. Individual orders are not exposed — a market data feed
@@ -93,9 +85,6 @@ private:
     // Asks: std::less (ascending) means the LOWEST price sorts first — the best ask.
     std::map<Price, Level, std::less<Price>> asks_;
     std::unordered_map<OrderId, OrderLocation> index_;
-    // One arena behind every level on both sides. Declared last so it outlives
-    // nothing that matters: the maps hold indices into it, not references.
-    NodePool pool_;
 };
 
 }  // namespace ob
