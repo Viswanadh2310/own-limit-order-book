@@ -35,7 +35,17 @@ automatically by CMake.
 ```bash
 cmake -S . -B build -G Ninja
 cmake --build build
-./build/unit_tests          # 91 tests
+./build/unit_tests          # 73 tests
+```
+
+The benchmark can optionally route its allocations through mimalloc, which is
+worth about 1.58x on this engine (Finding 7). Off by default, so CI is
+unaffected:
+
+```bash
+cmake -S . -B build-mi -G Ninja -DCMAKE_BUILD_TYPE=Release -DLOB_MIMALLOC=ON
+cmake --build build-mi
+./build-mi/bench_orderbook
 ```
 
 The command-line tool:
@@ -65,7 +75,7 @@ python analysis/plot_sim.py
 ```
 
 A sanitizer build. Note this does not link on MSYS2, where the asan and ubsan
-runtimes are not packaged; CI runs it on Linux, where all 91 tests pass clean
+runtimes are not packaged; CI runs it on Linux, where all 73 tests pass clean
 under both sanitizers:
 
 ```bash
@@ -126,10 +136,9 @@ remaining 30, because market orders never rest.
 | `include/orderbook/` | Public headers — the contract |
 | `include/orderbook/types.hpp` | `OrderId`, `Price`, `Quantity`, `Side`, `OrderType`, `Order`, `Trade` |
 | `include/orderbook/order_book.hpp` | `OrderBook` — one symbol, the matching algorithm |
-| `include/orderbook/node_pool.hpp` | `NodePool` and `NodeList` — the contiguous arena the level queues live in |
 | `include/orderbook/matching_engine.hpp` | `MatchingEngine` — many symbols, ids, execution reports |
 | `src/` | Implementations, plus `main.cpp` for the CLI |
-| `tests/` | 91 GoogleTest cases, the brute-force reference engine, the differential test |
+| `tests/` | 73 GoogleTest cases, the brute-force reference engine, the differential test |
 | `bench/` | Latency benchmark |
 | `sim/` | Market simulation |
 | `analysis/` | Python plotting scripts |
@@ -149,62 +158,47 @@ draws it; `build/` is disposable.
 |---|---|---|
 | `std::map<Price, Level, std::greater<>>` (bids) | price → level, highest first | Sorted, so `begin()` is the best bid. O(log P) to find a level, O(1) for the best. |
 | `std::map<Price, Level, std::less<>>` (asks) | price → level, lowest first | Same, so `begin()` is the best ask. Matching code is identical on both sides. |
-| `NodeList` inside each level | the FIFO queue at one price | Two 32-bit indices, not a container. Append to join, unlink the head to fill, unlink anywhere in O(1). |
-| `NodePool` — one `std::vector<Node>` per book | every resting order on both sides | One contiguous arena instead of a heap allocation per order. Freed slots go on a free list and are reused, so indices stay valid forever. |
+| `std::list<RestingOrder>` inside each level | the FIFO queue at one price | `push_back` to join, `pop_front` to fill, `erase(it)` in O(1) from anywhere. List iterators stay valid as other orders come and go, which is what lets the index store a position. |
 | `Level::totalQuantity` | running sum of the queue | FOK's availability check and the depth queries read one number instead of walking the queue. |
-| `std::unordered_map<OrderId, OrderLocation>` | id → {side, price, pool index} | O(1) lookup. Cancel reaches the order directly instead of searching its level. |
+| `std::unordered_map<OrderId, OrderLocation>` | id → {side, price, list iterator} | O(1) lookup. Cancel reaches the order directly instead of searching its level. |
 
 The comparator is the trick: because bids sort descending and asks ascending,
 `begin()` means "most aggressive resting order" on both sides, so the matching
 loop does not need to know which side it is on.
 
-### Why an arena, and not a container
+### Why a list, and not a deque — and the arena I measured and didn't keep
 
-The queue at a price level went through three designs, and the reasons are
-worth keeping.
+The order index stores a *position* so that a cancel can reach an order without
+searching its level. That single requirement decides the container.
 
-`std::deque` was rejected first. The order index stores a *position* so that a
-cancel can reach an order without searching its level, and deque iterators are
-invalidated by pushes and pops at either end — which is exactly what a busy
-price level does all day. `std::list` was chosen instead: its iterators stay
-valid no matter what happens to the rest of the queue.
+`std::deque` was rejected first: its iterators are invalidated by pushes and
+pops at either end, which is exactly what a busy price level does all day.
+`std::list` was chosen because its iterators stay valid no matter what happens
+to the rest of the queue — a slower container bought for a correctness
+property, which is usually the right trade.
 
-Then the benchmark contradicted the choice. Cancels measured five times slower
+The benchmark then challenged the choice. Cancels measured several times slower
 than adds, the opposite of the prediction, and the histogram showed the entire
-cancel distribution shifted right rather than a few slow outliers dragging the
-mean. Every cancel was paying. That is the signature of cache misses, not of
+cancel distribution shifted right rather than a few outliers dragging the mean.
+Every cancel was paying. That is the signature of cache misses, not of
 algorithmic cost: a cancel reaches a randomly chosen order among 10,000+
-separately allocated list nodes, while an add appends to a tail the cache
-touched moments ago.
+separately allocated list nodes.
 
-So the list was replaced by an intrusive queue over one contiguous arena
-(`include/orderbook/node_pool.hpp`). Each `Level` holds two 32-bit indices
-instead of a container; every level's nodes live together in one
-`std::vector`, and freed slots are reused from a free list. `OrderLocation`
-stores a `uint32_t` rather than an iterator — half the width of a pointer, and
-self-consistent if an `OrderBook` is ever copied, which a stored list iterator
-was not.
+So the list was replaced by an intrusive queue over one contiguous arena, and
+it worked — **1.40× throughput**, with the cancel histogram's mode moving a
+full doubling bucket to the left. That implementation is permanently available
+at tag `v1.1`, and Finding 4 in `benchmarks.md` has the measurements.
 
-Measured at **1.17x throughput**, with cancel p50 falling from 0.30 to 0.20 µs,
-over nine interleaved paired rounds against the tagged `v1.0` build. The
-prediction that cancels would gain most, and that add medians would not move at
-all, both held. See Finding 4 in `benchmarks.md`.
+It is not in this version, for a reason worth stating. A later experiment
+(Finding 7) swapped the general-purpose allocator for mimalloc and got **1.58×
+on this engine with no code at all** — because the arena and a fast allocator
+solve the same problem from opposite ends. Measured together, the arena was
+worth only **1.13×** on top of mimalloc, against roughly 120 lines, 18 tests
+and a free-list invariant to maintain. That didn't pay, by the same test that
+rejected the price-array experiment in Finding 5.
 
-### Complexity
-
-P = distinct live price levels, k = orders at one price, t = trades produced.
-
-| Operation | Cost |
-|---|---|
-| Add, resting | O(log P) |
-| Add, matching | O(log P + t) |
-| Cancel | O(log P) |
-| Modify | O(log P + t) |
-| Best bid / best ask / spread / mid | O(1) |
-| Order count, contains | O(1) |
-| Depth, d levels | O(d) |
-
-No operation is O(number of orders). Nothing ever scans the book.
+The result worth keeping from that work isn't the arena. It's the diagnosis:
+**this engine's cost is dominated by allocation, not by algorithms.**
 
 ### Why integer ticks
 
@@ -252,14 +246,11 @@ the book without ever committing to anything. Real exchanges work the same way
 
 Four layers, each catching what the others cannot.
 
-**1. 91 unit tests** (`tests/test_order_book.cpp`, `tests/test_matching_engine.cpp`, `tests/test_node_pool.cpp`).
+**1. 73 unit tests** (`tests/test_order_book.cpp`, `tests/test_matching_engine.cpp`).
 Each isolates one rule, so a failure names the rule that broke: exact fills,
 partial fills on both sides, multi-level sweeps, time priority within a level,
 every order type, cancel and modify edge cases, validation, and the five
-execution-report statuses. Eighteen of them cover the node arena on its own —
-slot reuse, free-list ordering, unlinking from the head, tail, middle and
-single-element cases, and 1,950 rounds of churn on one queue checking that
-arrival order survives and the arena never grows past its high-water mark.
+execution-report statuses.
 
 **2. A brute-force reference engine and a differential test**
 (`tests/reference_book.hpp`, `tests/test_differential.cpp`). The reference keeps
@@ -275,7 +266,7 @@ every single one that the book is never crossed — a bid at or above an ask
 would mean two orders that should have matched are both still resting.
 
 **4. Sanitizers in CI.** A second CI job builds with AddressSanitizer and
-UndefinedBehaviorSanitizer and runs all 91 tests. This catches memory errors
+UndefinedBehaviorSanitizer and runs all 73 tests. This catches memory errors
 the tests cannot see. It runs on Linux because the sanitizer runtimes are not
 packaged for MSYS2.
 
@@ -288,61 +279,60 @@ time priority — to confirm the test fails when it should. It caught it at seed
 
 Single-threaded, on a 13th-gen Intel Core i5-1334U laptop, GCC 16.2 with -O3.
 Workload: a 10,000-order warm-up book, then 1,000,000 operations at 60% passive
-adds, 10% aggressive adds, 30% cancels, each timed individually.
+adds, 10% aggressive adds, 30% cancels.
 
-| Operation | n | mean | p50 | p90 | p99 | p99.9 | max |
-|---|---|---|---|---|---|---|---|
-| passive add | 600,635 | 0.11 | ≤0.10 | 0.20 | 0.20 | 0.50 | 144.8 |
-| aggressive add | 99,532 | 0.14 | ≤0.10 | 0.20 | 0.60 | 1.10 | 58.7 |
-| cancel | 299,833 | 0.28 | 0.20 | 0.50 | 0.80 | 2.20 | 753.4 |
+The benchmark runs **two passes over the same pre-generated operations**. Pass 1
+puts one timer around a loop that does nothing but call the engine, and is where
+the throughput figure comes from. Pass 2 replays the identical operations on a
+fresh book with a timer around each one, and is where the percentiles come from.
+They are reported separately on purpose — see below.
 
-Microseconds. **About 4.7M operations/sec** for this run — the fastest of nine
-in one session. Treat that absolute number with suspicion and the comparison
-below with rather more confidence; the reason is two paragraphs down.
+| Operation | n | mean | p50 | p90 | p99 | p99.9 |
+|---|---|---|---|---|---|---|
+| passive add | 600,116 | 0.09 | 0.10 | 0.10 | 0.40 | 1.30 |
+| aggressive add | 99,565 | 0.11 | 0.10 | 0.20 | 0.50 | 1.20 |
+| cancel | 300,319 | 0.30 | 0.30 | 0.50 | 0.80 | 2.10 |
+
+Microseconds, from pass 2, built with mimalloc.
+
+**Throughput: about 9–10M operations/sec**, best of five 10,074,826, with the
+five runs spanning 6.84M–10.07M. The spread is the machine, not the code, which
+is why the comparisons below matter more than the headline.
 
 ![Latency distribution](results/latency_hist.png)
 ![Latency percentiles](results/latency_percentiles.png)
 
-**p50 for both add types is at the measurement floor.** Windows `steady_clock`
-ticks about every 100 ns, so 0.10 means "at or below one tick", not "100 ns".
-No change to the add path can be measured with this timer.
+### What actually made it fast
 
-**Cancels were the slowest operation, and that was not predicted.** A cancel is
-one hash lookup, one map find and an O(1) unlink; an add does a map insert, a
-queue append and a hash insert. Cancels should have been faster. The histogram
-showed it was not a few slow outliers: the whole cancel distribution was
-shifted right, so every cancel was paying. The cause was locality — a cancel
-jumps to a randomly chosen order, and under the original `std::list` those were
-10,000+ separately allocated heap nodes.
+| change | measured | kept? |
+|---|---|---|
+| **Fixing the benchmark** — one timer around a bare loop instead of timing each operation inside a loop that also rolled dice and queried the book | ~40% of the old figure was harness, not engine | yes |
+| **A faster allocator** — mimalloc via `operator new`, no engine code changed | **1.58×** | yes, opt-in |
+| A contiguous node arena for the level queues | 1.40× alone, but only **1.13×** once the allocator is fast | no — tag `v1.1` |
+| Flat price-level arrays with a hierarchical bitmap | 1.15× | no — branch `price-array` |
+| Link-time optimisation | 1.01× | no |
 
-**That diagnosis was then acted on and the prediction held.** Replacing the
-per-order list nodes with one contiguous arena gave, best-of-nine against the
-tagged `v1.0` build:
+The two changes that survived have something in common: neither touched the
+matching algorithm. One corrected the instrument, the other replaced a library.
+The two that didn't survive were both real optimisations that worked.
 
-| Measure | `std::list` (v1.0) | node pool | change |
-|---|---|---|---|
-| throughput | 4,018,261/sec | 4,685,225/sec | **1.17x** |
-| cancel p50 | 0.30 µs | 0.20 µs | **1.5x lower** |
-| cancel mean | 0.32 µs | 0.28 µs | 1.14x lower |
-| passive add mean | 0.14 µs | 0.11 µs | 1.27x lower |
-| passive add p50 | 0.10 µs | 0.10 µs | unchanged |
+**Two things the measurement itself taught:**
 
-Cancels gained most and add medians did not move, both as predicted. Add
-*means* improved, which was not predicted — the tail shortened rather than the
-median, because the arena stops paying per-order allocator stalls.
+*The stopwatch costs 21 ns per reading.* Pass 1 and pass 2 differ only in the
+timers, which isolates them exactly: ~43 ns per operation, against a median
+operation of roughly 100 ns. That is why add medians sit at 0.10 µs and no
+change to the add path can move them — the instrument is half the measurement.
 
-**Absolute numbers on this machine are not reliable.** The same binary and seed
-measured between 0.95M and 3.62M ops/sec within twenty-five minutes — a factor
-of 3.8 — because of the hybrid performance/efficiency cores, turbo behaviour
-and thermal state. The 1.17x above is far inside that noise floor, so it rests
-entirely on method: nine paired rounds, builds alternated so drift hits both
-equally, best-of-N per configuration, and the pool winning 9 of 9. In one round
-both configurations collapsed together and the ratio did not move, which is
-what a real effect looks like under drift.
+*Absolute numbers on this machine are unreliable.* The same binary measured
+between 1.27M and 10.07M ops/sec across two days, depending on power state,
+background load and which kind of CPU core Windows scheduled it on. Every ratio
+quoted above was measured with builds interleaved inside a single session and
+taken best-of-N. None was obtained by dividing one session's figure by
+another's.
 
-`benchmarks.md` has the full notes, including Finding 3 — an experiment where a
-confounded method produced a convincing, entirely false 35% result, and the
-rules adopted afterwards to stop it happening again.
+`benchmarks.md` has seven findings, including one where a confounded method
+produced a convincing and entirely false 35% result, and two optimisations that
+worked and were turned down anyway.
 
 ## Market simulation
 
@@ -387,25 +377,31 @@ value rather than one-sided pressure.
   exchange-grade performance.
 - **p50 is pinned at the 100 ns clock resolution**, so improvements to the add
   path cannot be measured with this timer.
-- **Run-to-run variation reaches 3.8x** on this laptop, far larger than any
-  remaining optimisation is worth. The 1.17x node-pool result survives only
-  because it was measured as nine interleaved paired rounds; a single
-  before/after pair on this machine proves nothing, and no absolute ops/sec
+- **Run-to-run variation reaches 8x** on this laptop — the same binary has
+  measured anywhere from 1.27M to 10.07M ops/sec depending on power state,
+  background load and whether Windows scheduled it onto a performance or an
+  efficiency core. Every ratio in this project is therefore measured with
+  builds interleaved inside one session and taken best-of-N; no absolute
   figure here should be compared with one measured in another session.
-- **Sanitizers do not link on MSYS2.** They run in CI on Linux instead.
-- **The simulation has no separate liquidity-provider agent.** The three market
-  makers quote at different distances from fair value, which covers the same
-  role.
+- **Add latency cannot be measured on this hardware.** Two clock reads cost
+  ~43 ns against a median operation of ~100 ns, so add medians are pinned at
+  the instrument's floor and will stay there until a cycle-counter timer
+  replaces `steady_clock`.
+- **The fastest configuration depends on an external allocator.** mimalloc is
+  a build option, not a dependency of the library, and the 9-10M figure is only
+  valid with it linked.
 
 ## Future work
 
-- **An id-indexed array for the order index**, replacing the hash map. It
-  needs a decision first: `OrderBook` currently accepts arbitrary order ids,
-  and an array indexed by id is only safe if ids are dense. Expected to be
-  worth less than the node pool was — likely small enough that nine rounds
-  would not separate it from this machine's noise, which makes better
-  measurement a prerequisite rather than a nicety.
-- **A cycle-counter timer**, to measure below the 100 ns floor.
-- **Better benchmarking** before either of the above — on this machine the
-  noise exceeds the effect.
+- **Replace `std::unordered_map` for the order index.** Finding 7 showed the
+  engine is allocation-bound, and after the level queues the biggest remaining
+  allocation is a hash node for every resting order — 60% of operations. An
+  open-addressing table allocates nothing per insert, so it would capture in
+  the engine's own code much of what mimalloc currently captures with a build
+  flag, and unlike the alternatives it needs no API change.
+- **A cycle-counter timer**, to get below the 21 ns-per-reading floor. Add
+  medians have been unmeasurable for the entire project.
+- **A ladder of price levels**, if the array experiment on branch `price-array`
+  is ever resumed — an array windowed around the current price rather than the
+  full range, which is what made that version cost 6.4 MB per book.
 - **Threading**, which is a different project rather than an optimisation.

@@ -289,6 +289,14 @@ hardware would not be supportable by measurement.
 
 ## Finding 4: a contiguous node pool for the level queues (6 Dec 2026)
 
+**Status: shipped in v1.1, removed again in v2.0.** The gain below is real and
+was re-measured at 1.40x with the corrected harness (Finding 6). It was removed
+because Finding 7 showed that a faster general-purpose allocator delivers most
+of the same benefit with no code at all, leaving the pool worth only 1.13x on
+top -- see the decision at the end of Finding 7. The implementation is
+permanently available at tag `v1.1`.
+
+
 **Change.** `std::list<RestingOrder>` inside each `Level` replaced by an
 intrusive queue over one shared arena (`include/orderbook/node_pool.hpp`):
 a `std::vector<Node>` where `prev`/`next` are 32-bit indices, with freed slots
@@ -546,6 +554,122 @@ is ever resumed.
 The branch is kept as evidence that the experiment was done properly rather
 than skipped. `LevelMask` and the index-mapping trick carry over unchanged if a
 ladder is ever built.
+
+---
+
+## Finding 6: the benchmark was measuring itself (7 Dec 2026)
+
+**Change.** `bench/bench_orderbook.cpp` rewritten into two passes. Pass 1
+pre-generates every operation into a vector, warms the book, then puts one
+timer around a loop that does nothing but call the engine. Pass 2 replays the
+identical operations on a fresh book with a timer around each one, purely for
+the percentile table. Throughput now comes from pass 1 and never from pass 2.
+
+**Why.** The previous single loop had its timer around everything, and inside
+each iteration it also drew three random numbers, called `bestBid()` or
+`bestAsk()` to clamp the price, read the clock twice, and pushed to a latency
+vector. All of that was being counted as engine time.
+
+**The cost of the harness, measured.** Pass 1 and pass 2 run the same
+operations on the same book and differ only in the timers, which isolates the
+clock cost exactly:
+
+| | per operation |
+|---|---|
+| pass 1, no timers | 132 ns |
+| pass 2, two clock reads each | ~175 ns |
+| **difference** | **~43 ns, about 21 ns per `steady_clock::now()`** |
+
+Against the old figure of 222 ns/op: ~43 ns was clock reads and ~47 ns was the
+random draws, the book queries and the vector writes. **About 40% of every
+throughput number recorded before this finding was harness, not engine.**
+
+That also quantifies something this document had only been able to assert:
+passive-add medians sit "at the clock floor". The floor is 21 ns per reading,
+43 ns per measured operation, against a median operation of around 100 ns. The
+stopwatch is roughly half of what it is trying to measure.
+
+**Consequences.**
+- Every ratio recorded in Findings 1-5 is compressed toward 1, because the
+  harness added the same constant to both sides of every comparison.
+- Absolute figures before this finding are superseded, not merely stale.
+- The workload also changed: without book queries inside the loop, operations
+  are labelled by intent rather than outcome, and cancels target each id at
+  most once. `sink` moved from 436,039 to 856,322, which is proof the work
+  itself differs. Latency figures before and after are not comparable.
+
+**Confirmation.** Finding 4's node pool was re-measured on the corrected
+harness: 1.40x over v1.0, against the 1.23x recorded a day earlier. The
+predicted value, derived from the old numbers by subtracting the measured 90 ns
+harness from both sides, was 1.386x. Two measurements taken a day apart on a
+machine whose absolute throughput moved by 2.6x agree to within 2% once the
+instrument is corrected for. The old numbers were not wrong; they were
+diluted.
+
+---
+
+## Finding 7: the allocator was the bottleneck all along (7 Dec 2026)
+
+**Change.** No engine code at all. `bench/mi_override.cpp` routes the global
+`operator new`/`delete` through mimalloc, enabled by `-DLOB_MIMALLOC=ON`. On
+Windows, replacing `malloc` transparently needs mimalloc's redirect DLL;
+overriding `operator new` is portable and sufficient, because every allocation
+the book makes -- list nodes, map nodes, vector buffers, hash storage -- goes
+through it.
+
+**Method.** Four binaries, interleaved in one session: v1.0 and the node pool,
+each with the system allocator and with mimalloc. Three rounds, best-of-N.
+
+| build | best of 3 |
+|---|---|
+| v1.0, system allocator | 5,438,915 |
+| v1.0 + mimalloc | **8,619,865** |
+| node pool, system allocator | 7,498,287 |
+| node pool + mimalloc | **9,731,830** |
+
+| comparison | ratio |
+|---|---|
+| mimalloc on v1.0 | **1.58x** |
+| mimalloc on the node pool | 1.30x |
+| node pool, system allocator on both | 1.38x |
+| node pool, mimalloc on both | **1.13x** |
+
+**The uncomfortable result, recorded as it happened:** `v1.0 + mimalloc`
+(8.62M) beats `node pool + system allocator` (7.50M). One build flag, and no
+code, outperformed a day of engineering.
+
+**Two predictions, both wrong on magnitude.** The forecast before measuring was
+"v1.0 + mimalloc reaches 6.0-6.5M" and "the node pool barely moves". v1.0
+reached 8.62M and the node pool gained 30%. The direction was right -- the
+version that allocates more gains more -- but the sizes were badly estimated,
+which is now the third time in this document a confident magnitude has missed.
+
+**Why the node pool gained 30% when it supposedly stopped allocating.** It
+stopped allocating *list nodes*. It still allocates an `unordered_map` node for
+every resting order entering the id index, a `trades` vector on every
+aggressive add, and a `std::map` node whenever a price level is created. The
+first of those happens on 60% of operations and is now the dominant allocation
+in either build.
+
+**Decision: the node pool was removed from `main` in v2.0.** Once the allocator
+is fast, the pool is worth 1.13x, and it costs about 120 lines, 18 tests and a
+free-list invariant to maintain. That is the same cost-versus-benefit test that
+rejected the price array in Finding 5, applied consistently: 1.13x does not pay
+for a second storage mechanism when a build flag already captured most of the
+same benefit. The implementation stands at tag `v1.1` and the measurement
+stands here.
+
+**Caveats.**
+- Three rounds, not nine.
+- mimalloc is an external dependency. The claim is "9-10M ops/sec with
+  mimalloc", stated with the dependency, never as a bare number.
+- The mimalloc builds were also noticeably more stable than the system-allocator
+  ones (spread 8.7-9.7M against 5.6-7.5M), which is a second, unquantified
+  benefit.
+- Best-of-five on v2.0 later reached 10,074,826 ops/sec, with the five runs
+  spanning 6.84M-10.07M. That spread is why the ratio above, measured
+  interleaved, is the claim and the absolute figure is only ever quoted with
+  its conditions.
 
 ---
 
