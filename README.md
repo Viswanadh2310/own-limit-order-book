@@ -39,7 +39,7 @@ cmake --build build
 ```
 
 The benchmark can optionally route its allocations through mimalloc, which is
-worth about 1.58x on this engine (Finding 7). Off by default, so CI is
+worth about 1.70x on this engine (Finding 7). Off by default, so CI is
 unaffected:
 
 ```bash
@@ -190,7 +190,7 @@ full doubling bucket to the left. That implementation is permanently available
 at tag `v1.1`, and Finding 4 in `benchmarks.md` has the measurements.
 
 It is not in this version, for a reason worth stating. A later experiment
-(Finding 7) swapped the general-purpose allocator for mimalloc and got **1.58×
+(Finding 7) swapped the general-purpose allocator for mimalloc and got **1.70×
 on this engine with no code at all** — because the arena and a fast allocator
 solve the same problem from opposite ends. Measured together, the arena was
 worth only **1.13×** on top of mimalloc, against roughly 120 lines, 18 tests
@@ -295,9 +295,11 @@ They are reported separately on purpose — see below.
 
 Microseconds, from pass 2, built with mimalloc.
 
-**Throughput: about 9–10M operations/sec**, best of five 10,074,826, with the
-five runs spanning 6.84M–10.07M. The spread is the machine, not the code, which
-is why the comparisons below matter more than the headline.
+**Throughput: about 10M operations/sec**, best of five 10,124,275 — against
+5,949,247 for the same engine with the system allocator, measured interleaved
+in the same session. Figures are taken on mains power with Windows set to Best
+Performance; see "Measurement conditions" in `benchmarks.md`, which turned out
+to matter more than any optimisation here.
 
 ![Latency distribution](results/latency_hist.png)
 ![Latency percentiles](results/latency_percentiles.png)
@@ -307,7 +309,7 @@ is why the comparisons below matter more than the headline.
 | change | measured | kept? |
 |---|---|---|
 | **Fixing the benchmark** — one timer around a bare loop instead of timing each operation inside a loop that also rolled dice and queried the book | ~40% of the old figure was harness, not engine | yes |
-| **A faster allocator** — mimalloc via `operator new`, no engine code changed | **1.58×** | yes, opt-in |
+| **A faster allocator** — mimalloc via `operator new`, no engine code changed | **1.70×** | yes, opt-in |
 | A contiguous node arena for the level queues | 1.40× alone, but only **1.13×** once the allocator is fast | no — tag `v1.1` |
 | Flat price-level arrays with a hierarchical bitmap | 1.15× | no — branch `price-array` |
 | Link-time optimisation | 1.01× | no |
@@ -377,12 +379,14 @@ value rather than one-sided pressure.
   exchange-grade performance.
 - **p50 is pinned at the 100 ns clock resolution**, so improvements to the add
   path cannot be measured with this timer.
-- **Run-to-run variation reaches 8x** on this laptop — the same binary has
-  measured anywhere from 1.27M to 10.07M ops/sec depending on power state,
-  background load and whether Windows scheduled it onto a performance or an
-  efficiency core. Every ratio in this project is therefore measured with
-  builds interleaved inside one session and taken best-of-N; no absolute
-  figure here should be compared with one measured in another session.
+- **Results depend on the machine's power state more than on the code.** The
+  same binary has measured anywhere from 1.27M to 10.12M ops/sec depending on
+  battery-saver mode, background load and which kind of CPU core Windows
+  scheduled it onto. Controlling for that cut run-to-run spread from 3.8x to
+  5%; `benchmarks.md` lists the conditions every figure here was taken under.
+  Ratios are always measured with builds interleaved inside one session and
+  taken best-of-N, and no absolute figure should be compared with one from
+  another session.
 - **Add latency cannot be measured on this hardware.** Two clock reads cost
   ~43 ns against a median operation of ~100 ns, so add medians are pinned at
   the instrument's floor and will stay there until a cycle-counter timer

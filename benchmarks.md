@@ -11,11 +11,36 @@
 - Clock: std::chrono::steady_clock, ~100 ns resolution on Windows,
   so any latency at or below 0.1 us is at the limit of what can be measured.
 
+## Measurement conditions
+
+Established 7 Dec, after discovering they were worth more than every
+optimisation in this document combined. **Every figure recorded from 7 Dec
+onward was taken under these conditions; every figure before was not**, which
+is a large part of why the earlier spreads are so wide.
+
+- **Mains power, Windows power mode set to Best Performance, battery saver
+  off.** Identical code measured 1,269,705 ops/sec in battery-saving mode and
+  4,599,998 half an hour later with it off — a factor of 2.6, with no change
+  to the binary.
+- **Heavy applications closed**, Chrome in particular.
+- Builds **interleaved** within a single session, never one configuration
+  then the other.
+- **Best-of-N** per configuration, because interference is one-sided: the
+  fastest run is the closest estimate of true speed.
+- **No figure from one session is ever divided by a figure from another.**
+
+The effect on repeatability is the point. Run-to-run spread on identical code
+fell from **3.8x** (6 Dec, uncontrolled) to **5%** (7 Dec, controlled). A 1.1x
+change is now measurable; before, it was invisible.
+
 ## Method
-- Each operation timed individually; percentiles from the sorted list.
+- Throughput comes from an untimed loop (pass 1), latency percentiles from a
+  separate pass over the same operations (pass 2). See Finding 6 for why this
+  distinction matters and what it was worth.
 - Results accumulated into a volatile sink so the optimiser cannot delete
   the work.
-- The harness changed on 3 Dec — see "Workload change" below.
+- The harness changed on 3 Dec and again on 7 Dec — see "Workload change" and
+  Finding 6.
 
 ---
 
@@ -666,10 +691,17 @@ stands here.
 - The mimalloc builds were also noticeably more stable than the system-allocator
   ones (spread 8.7-9.7M against 5.6-7.5M), which is a second, unquantified
   benefit.
-- Best-of-five on v2.0 later reached 10,074,826 ops/sec, with the five runs
-  spanning 6.84M-10.07M. That spread is why the ratio above, measured
-  interleaved, is the claim and the absolute figure is only ever quoted with
-  its conditions.
+- Re-measured on v2.0 under the controlled conditions above, five interleaved
+  rounds:
+
+  | | best of 5 | spread |
+  |---|---|---|
+  | system allocator | 5,949,247 | 5.67-5.95M (5%) |
+  | mimalloc | **10,124,275** | 9.21-10.12M (10%) |
+
+  5 of 5 to mimalloc; per-round ratios 1.62, 1.63, 1.75, 1.70, 1.65.
+  **Best-of-five ratio 1.70x.** This supersedes the 1.58x above, which came
+  from three rounds in a noisier session; the honest range is 1.6-1.7x.
 
 ---
 
