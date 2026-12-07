@@ -106,171 +106,192 @@ void writeHistogram(const std::string& path,
 
 constexpr ob::Price kMid = 10000;
 
+// ---------------------------------------------------------------------------
+// Workload
+//
+// Every operation is generated UP FRONT, before any timer starts. That is the
+// whole point of the rewrite: the previous version drew random numbers, called
+// bestBid()/bestAsk() and pushed to a latency vector inside the timed region,
+// so the reported throughput was charging the engine for the harness.
+//
+// Because generation cannot consult the book, an operation is labelled by
+// INTENT rather than outcome: a "passive add" is priced away from the mid and
+// is expected to rest, an "aggressive add" is priced through it and is
+// expected to trade. A few passive adds will cross anyway when the book has
+// moved. That is honest and reproducible; the previous version clamped prices
+// against the live book to guarantee the label, at the cost of two extra book
+// queries inside the measurement.
+// ---------------------------------------------------------------------------
+
+enum class OpKind { PassiveAdd, AggressiveAdd, Cancel };
+
+struct Op {
+    OpKind kind;
+    ob::Order order;       // adds
+    ob::OrderId cancelId;  // cancels
+};
+
+struct Workload {
+    std::vector<ob::Order> warmup;
+    std::vector<Op> ops;
+};
+
+Workload generate(std::size_t warmupOrders, std::size_t operations, unsigned seed) {
+    std::mt19937 rng(seed);
+    std::uniform_int_distribution<int> actionDist(0, 99);
+    std::uniform_int_distribution<int> qtyDist(1, 100);
+    std::uniform_int_distribution<int> passiveOffset(1, 50);     // ticks away from mid
+    std::uniform_int_distribution<int> aggressiveOffset(0, 10);  // through the mid
+
+    Workload w;
+    w.warmup.reserve(warmupOrders);
+    w.ops.reserve(operations);
+
+    std::vector<ob::OrderId> live;  // ids expected to be resting
+    live.reserve(warmupOrders + operations);
+
+    ob::OrderId nextId = 1;
+
+    for (std::size_t i = 0; i < warmupOrders; ++i) {
+        const ob::OrderId id = nextId++;
+        const ob::Side side = (i % 2 == 0) ? ob::Side::Buy : ob::Side::Sell;
+        const int offset = passiveOffset(rng);
+        const ob::Price price = (side == ob::Side::Buy) ? kMid - offset : kMid + offset;
+
+        w.warmup.push_back({id, side, ob::OrderType::Limit, price,
+                            static_cast<ob::Quantity>(qtyDist(rng))});
+        live.push_back(id);
+    }
+
+    for (std::size_t i = 0; i < operations; ++i) {
+        const int action = actionDist(rng);
+        const ob::Side side = (i % 2 == 0) ? ob::Side::Buy : ob::Side::Sell;
+
+        if (action < 60 || live.empty()) {
+            const ob::OrderId id = nextId++;
+            const int offset = passiveOffset(rng);
+            const ob::Price price = (side == ob::Side::Buy) ? kMid - offset : kMid + offset;
+
+            w.ops.push_back({OpKind::PassiveAdd,
+                             {id, side, ob::OrderType::Limit, price,
+                              static_cast<ob::Quantity>(qtyDist(rng))},
+                             0});
+            live.push_back(id);
+        } else if (action < 70) {
+            const ob::OrderId id = nextId++;
+            const int offset = aggressiveOffset(rng);
+            // Priced through the mid, so it meets resting orders on the far side.
+            const ob::Price price = (side == ob::Side::Buy) ? kMid + offset : kMid - offset;
+
+            w.ops.push_back({OpKind::AggressiveAdd,
+                             {id, side, ob::OrderType::Limit, price,
+                              static_cast<ob::Quantity>(qtyDist(rng))},
+                             0});
+        } else {
+            // Cancel an id we have not cancelled before. Swap-and-pop so each
+            // id is chosen at most once; some will already have been filled,
+            // which is realistic -- a cancel racing a fill is a real event.
+            std::uniform_int_distribution<std::size_t> pick(0, live.size() - 1);
+            const std::size_t k = pick(rng);
+            const ob::OrderId id = live[k];
+            live[k] = live.back();
+            live.pop_back();
+
+            w.ops.push_back({OpKind::Cancel, {}, id});
+        }
+    }
+
+    return w;
+}
+
+inline std::size_t runOp(ob::OrderBook& book, const Op& op) {
+    switch (op.kind) {
+        case OpKind::PassiveAdd:
+        case OpKind::AggressiveAdd:
+            return book.addOrder(op.order).size();
+        case OpKind::Cancel:
+            return book.cancelOrder(op.cancelId) ? 1u : 0u;
+    }
+    return 0;
+}
+
+void warmUp(ob::OrderBook& book, const Workload& w, std::size_t capacity) {
+    book.reserve(capacity);
+    for (const ob::Order& o : w.warmup) sink += book.addOrder(o).size();
+}
+
 }  // namespace
 
 int main() {
     constexpr std::size_t kWarmupOrders = 10000;
     constexpr std::size_t kOperations = 1000000;
 
-    ob::OrderBook book;
-    book.reserve(kWarmupOrders + kOperations);
+    const Workload w = generate(kWarmupOrders, kOperations, 42);
 
-    std::mt19937 rng(42);
-    std::uniform_int_distribution<int> actionDist(0, 99);
-    std::uniform_int_distribution<int> qtyDist(1, 100);
-    std::uniform_int_distribution<int> passiveOffset(1, 50);     // ticks away from mid
-    std::uniform_int_distribution<int> aggressiveOffset(0, 10);  // crosses the spread
+    // ---- Pass 1: throughput ------------------------------------------------
+    // One timer around a bare loop. No random numbers, no book queries, no
+    // vector writes, no per-operation clock calls inside the measurement.
+    double seconds = 0;
+    {
+        ob::OrderBook book;
+        warmUp(book, w, kWarmupOrders + kOperations);
 
-    std::vector<ob::OrderId> live;  // ids we believe are resting
-    live.reserve(kWarmupOrders + kOperations);
-    ob::OrderId nextId = 1;
+        std::size_t trades = 0;
+        const auto start = Clock::now();
+        for (const Op& op : w.ops) trades += runOp(book, op);
+        const auto end = Clock::now();
 
-    for (std::size_t i = 0; i < kWarmupOrders; ++i) {
-        const ob::OrderId id = nextId++;
-
-        const ob::Side side = (i % 2 == 0) ? ob::Side::Buy : ob::Side::Sell;
-
-        const int offset = passiveOffset(rng);
-
-        const ob::Price price = (side == ob::Side::Buy) ? kMid - offset : kMid + offset;
-
-        ob::Order o{id, side, ob::OrderType::Limit, price, static_cast<ob::Quantity>(qtyDist(rng))};
-
-        book.addOrder(o);
-        live.push_back(id);
+        seconds = std::chrono::duration<double>(end - start).count();
+        sink += trades;
     }
 
+    // ---- Pass 2: latency ---------------------------------------------------
+    // Fresh book, identical operations, a timer around each one. The clock
+    // calls inflate every sample here by roughly their own cost, which is why
+    // throughput is taken from pass 1 and never from the sum of these.
     std::vector<long long> latPassive, latAggressive, latCancel;
     latPassive.reserve(kOperations);
     latAggressive.reserve(kOperations);
     latCancel.reserve(kOperations);
+    {
+        ob::OrderBook book;
+        warmUp(book, w, kWarmupOrders + kOperations);
 
-    const auto start = Clock::now();
+        for (const Op& op : w.ops) {
+            const auto t1 = Clock::now();
+            const std::size_t r = runOp(book, op);
+            const auto t2 = Clock::now();
 
-    for (std::size_t i = 0; i < kOperations; ++i) {
-        const int action = actionDist(rng);
+            sink += r;
+            const long long ns = std::chrono::duration_cast<Nanos>(t2 - t1).count();
 
-        if (action < 60 || live.empty()) {
-            const ob::OrderId id = nextId++;
-
-            const ob::Side side = (i % 2 == 0) ? ob::Side::Buy : ob::Side::Sell;
-
-            const int offset = passiveOffset(rng);
-
-            ob::Price price;
-
-            if (side == ob::Side::Buy) {
-                price = kMid - offset;
-
-                auto ask = book.bestAsk();
-                if (ask)
-                    price = std::min(price, *ask - 1);
-            } else {
-                price = kMid + offset;
-
-                auto bid = book.bestBid();
-                if (bid)
-                    price = std::max(price, *bid + 1);
+            switch (op.kind) {
+                case OpKind::PassiveAdd: latPassive.push_back(ns); break;
+                case OpKind::AggressiveAdd: latAggressive.push_back(ns); break;
+                case OpKind::Cancel: latCancel.push_back(ns); break;
             }
-
-            ob::Order o{id, side, ob::OrderType::Limit, price,
-                        static_cast<ob::Quantity>(qtyDist(rng))};
-
-            const auto t1 = Clock::now();
-            sink += book.addOrder(o).size();
-            const auto t2 = Clock::now();
-
-            latPassive.push_back(std::chrono::duration_cast<Nanos>(t2 - t1).count());
-
-            live.push_back(id);
-
-        } else if (action < 70) {
-            ob::Side side;
-
-            auto ask = book.bestAsk();
-            auto bid = book.bestBid();
-
-            if (ask && bid) {
-                side = (rng() % 2 == 0) ? ob::Side::Buy : ob::Side::Sell;
-            } else if (ask) {
-                side = ob::Side::Buy;
-            } else if (bid) {
-                side = ob::Side::Sell;
-            } else {
-                // Neither side exists, so place a passive order instead.
-                const ob::OrderId id = nextId++;
-                side = ob::Side::Buy;
-
-                ob::Order o{id, side, ob::OrderType::Limit, kMid - passiveOffset(rng),
-                            static_cast<ob::Quantity>(qtyDist(rng))};
-
-                const auto t1 = Clock::now();
-                sink += book.addOrder(o).size();
-                const auto t2 = Clock::now();
-
-                latPassive.push_back(std::chrono::duration_cast<Nanos>(t2 - t1).count());
-
-                live.push_back(id);
-                continue;
-            }
-
-            const int offset = aggressiveOffset(rng);
-
-            const ob::Price price = (side == ob::Side::Buy) ? *ask + offset : *bid - offset;
-
-            const ob::OrderId id = nextId++;
-
-            ob::Order o{id, side, ob::OrderType::Limit, price,
-                        static_cast<ob::Quantity>(qtyDist(rng))};
-
-            const auto t1 = Clock::now();
-            sink += book.addOrder(o).size();
-            const auto t2 = Clock::now();
-
-            latAggressive.push_back(std::chrono::duration_cast<Nanos>(t2 - t1).count());
-
-            // Aggressive orders may leave a resting remainder.
-            if (book.contains(id))
-                live.push_back(id);
-
-        } else {
-            const std::size_t k = rng() % live.size();
-
-            const ob::OrderId id = live[k];
-
-            // O(1) removal using swap-with-back.
-            live[k] = live.back();
-            live.pop_back();
-
-            const auto t1 = Clock::now();
-            const bool cancelled = book.cancelOrder(id);
-            const auto t2 = Clock::now();
-
-            latCancel.push_back(std::chrono::duration_cast<Nanos>(t2 - t1).count());
-
-            sink += cancelled;
         }
     }
 
-    const auto end = Clock::now();
-    const double seconds = std::chrono::duration<double>(end - start).count();
+    // ---- Report ------------------------------------------------------------
+    const Stats sPassive = summarize(latPassive);
+    const Stats sAggressive = summarize(latAggressive);
+    const Stats sCancel = summarize(latCancel);
 
-    const std::vector<std::pair<std::string, Stats>> summary{
-        {"passive_add", summarize(latPassive)},
-        {"aggressive_add", summarize(latAggressive)},
-        {"cancel", summarize(latCancel)}};
+    report("passive add", sPassive);
+    report("aggressive add", sAggressive);
+    report("cancel", sCancel);
 
-    report("passive add", summary[0].second);
-    report("aggressive add", summary[1].second);
-    report("cancel", summary[2].second);
-    writeSummary("results/bench_summary.csv", summary);
+    std::printf("\nthroughput (pass 1, untimed loop): %zu ops in %.3f s  =  %.0f ops/sec\n",
+                kOperations, seconds, static_cast<double>(kOperations) / seconds);
+    std::printf("latencies above come from pass 2 and include ~2 clock reads each\n");
+    std::printf("(sink = %zu, ignore)\n", sink);
 
-    writeHistogram(
-        "results/latency_hist.csv",
-        {{"passive_add", latPassive}, {"aggressive_add", latAggressive}, {"cancel", latCancel}});
-    std::printf("\ntotal %zu ops in %.3f s  =  %.0f ops/sec\n", kOperations, seconds,
-                kOperations / seconds);
-    std::printf("(sink = %zu, ignore)\n", static_cast<std::size_t>(sink));
-
+    writeSummary("results/bench_summary.csv", {{"passive_add", sPassive},
+                                               {"aggressive_add", sAggressive},
+                                               {"cancel", sCancel}});
+    writeHistogram("results/latency_hist.csv", {{"passive_add", latPassive},
+                                                {"aggressive_add", latAggressive},
+                                                {"cancel", latCancel}});
     return 0;
 }
